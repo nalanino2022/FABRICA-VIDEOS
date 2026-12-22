@@ -16,7 +16,7 @@ H = "https://"
 
 
 def obtener_tendencia():
-  url = H + "trends.google.es/trending/rss?geo=ES"
+  url = H + "trends.google" + ".es/trending/rss?geo=ES"
   try:
     resp = requests.get(url, timeout=15)
     root = ET.fromstring(resp.content)
@@ -59,8 +59,9 @@ def generar_guion(tendencias):
       "model": "deepseek/deepseek-r1:free",
       "messages": [{"role": "user", "content": prompt}],
   }
+  api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
   r = requests.post(
-      H + "openrouter.ai/api/v1/chat/completions",
+      api_url,
       headers=headers,
       json=data,
       timeout=120,
@@ -79,7 +80,7 @@ async def crear_audio(texto, archivo):
 def descargar_clip_pixabay(query, archivo):
   key = os.environ["PIXABAY_API_KEY"]
   q = urllib.parse.quote(query)
-  url = f"{H}https://pixabay.com{key}&q={q}&per_page=3"
+  url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=3"
   r = requests.get(url, timeout=20).json()
   if r.get("hits"):
     videos = r["hits"][0]["videos"]
@@ -94,10 +95,11 @@ def descargar_clip_pixabay(query, archivo):
 
 
 def subir_youtube(archivo, titulo, descripcion):
+  token_url = H + "oauth2.googleapis" + ".com/token"
   creds = Credentials(
       None,
       refresh_token=os.environ["YT_REFRESH_TOKEN"],
-      token_uri=H + "https://googleapis.com",
+      token_uri=token_url,
       client_id=os.environ["YT_CLIENT_ID"],
       client_secret=os.environ["YT_CLIENT_SECRET"],
   )
