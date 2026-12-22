@@ -14,7 +14,6 @@ MODO = "SHORT"  # Cambia a "LARGO" para vídeos horizontales de +10 min
 VOZ = "es-ES-AlvaroNeural"
 H = "https://"
 
-
 def obtener_tendencia():
   url = H + "trends.google" + ".es/trending/rss?geo=ES"
   try:
@@ -26,7 +25,6 @@ def obtener_tendencia():
     return (
         "psicología oscura, secretos históricos, datos del universo que asustan"
     )
-
 
 def generar_guion(tendencias):
   if MODO == "SHORT":
@@ -62,22 +60,32 @@ def generar_guion(tendencias):
       "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}",
       "Content-Type": "application/json",
   }
-  data = {
-      "model": "deepseek/deepseek-r1:free",
-      "messages": [{"role": "user", "content": prompt}],
-  }
+  modelos_gratis = [
+      "deepseek/deepseek-chat-v3-0324:free",
+      "deepseek/deepseek-r1-0528:free",
+      "openrouter/free",
+  ]
   api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
-  r = requests.post(
-      api_url,
-      headers=headers,
-      json=data,
-      timeout=120,
-  )
-  contenido = r.json()["choices"][0]["message"]["content"]
-  inicio = contenido.find("{")
-  fin = contenido.rfind("}") + 1
-  return json.loads(contenido[inicio:fin])
 
+  for modelo in modelos_gratis:
+    data = {
+        "model": modelo,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    r = requests.post(api_url, headers=headers, json=data, timeout=120)
+    resp_json = r.json()
+    if "choices" in resp_json:
+      contenido = resp_json["choices"][0]["message"]["content"]
+      inicio = contenido.find("{")
+      fin = contenido.rfind("}") + 1
+      if inicio != -1 and fin > inicio:
+        return json.loads(contenido[inicio:fin])
+    else:
+      print(f"Aviso con {modelo}:", resp_json)
+
+  raise RuntimeError(
+      "Ningún modelo gratuito respondió a tiempo; reintenta en unos minutos."
+  )
 
 async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   communicate = edge_tts.Communicate(texto, VOZ)
@@ -90,7 +98,6 @@ async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
         submaker.feed(chunk)
   with open(srt_f, "w", encoding="utf-8") as f:
     f.write(submaker.get_srt())
-
 
 def descargar_clip_pixabay(query, archivo):
   key = os.environ["PIXABAY_API_KEY"]
@@ -107,7 +114,6 @@ def descargar_clip_pixabay(query, archivo):
         f.write(requests.get(link, timeout=60).content)
       return True
   return False
-
 
 def subir_youtube(archivo, titulo, descripcion):
   token_url = H + "oauth2.googleapis" + ".com/token"
@@ -132,7 +138,6 @@ def subir_youtube(archivo, titulo, descripcion):
       part="snippet,status", body=body, media_body=media
   )
   request.execute()
-
 
 async def main():
   tendencias = obtener_tendencia()
@@ -200,7 +205,6 @@ async def main():
       check=True,
   )
   subir_youtube("final.mp4", guion["titulo"], guion["descripcion"])
-
 
 if __name__ == "__main__":
   asyncio.run(main())
