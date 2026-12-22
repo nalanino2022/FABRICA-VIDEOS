@@ -10,12 +10,13 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 import requests
 
-MODO = "SHORT"  # Cambia a "LARGO" si quieres vídeos horizontales de +10 min
+MODO = "SHORT"  # Cambia a "LARGO" para vídeos horizontales de +10 min
 VOZ = "es-ES-AlvaroNeural"
+H = "https://"
 
 
 def obtener_tendencia():
-  url = "https://google.es"
+  url = H + "trends.google.es/trending/rss?geo=ES"
   try:
     resp = requests.get(url, timeout=15)
     root = ET.fromstring(resp.content)
@@ -59,7 +60,7 @@ def generar_guion(tendencias):
       "messages": [{"role": "user", "content": prompt}],
   }
   r = requests.post(
-      "https://openrouter.ai",
+      H + "openrouter.ai/api/v1/chat/completions",
       headers=headers,
       json=data,
       timeout=120,
@@ -78,7 +79,7 @@ async def crear_audio(texto, archivo):
 def descargar_clip_pixabay(query, archivo):
   key = os.environ["PIXABAY_API_KEY"]
   q = urllib.parse.quote(query)
-  url = f"https://pixabay.com{key}&q={q}&per_page=3"
+  url = f"{H}https://pixabay.com{key}&q={q}&per_page=3"
   r = requests.get(url, timeout=20).json()
   if r.get("hits"):
     videos = r["hits"][0]["videos"]
@@ -96,7 +97,7 @@ def subir_youtube(archivo, titulo, descripcion):
   creds = Credentials(
       None,
       refresh_token=os.environ["YT_REFRESH_TOKEN"],
-      token_uri="https://googleapis.com",
+      token_uri=H + "https://googleapis.com",
       client_id=os.environ["YT_CLIENT_ID"],
       client_secret=os.environ["YT_CLIENT_SECRET"],
   )
@@ -107,7 +108,7 @@ def subir_youtube(archivo, titulo, descripcion):
           "description": descripcion,
           "categoryId": "22",
       },
-      "status": {"privacyStatus": "private"},  # Se sube en privado para tu OK
+      "status": {"privacyStatus": "private"},
   }
   media = MediaFileUpload(archivo, chunksize=-1, resumable=True)
   request = youtube.videos().insert(
