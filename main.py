@@ -23,31 +23,38 @@ def obtener_tendencia():
     temas = [item.find("title").text for item in root.findall(".//item")[:5]]
     return ", ".join(temas)
   except Exception:
-    return "curiosidades del universo, psicología humana, datos históricos ocultos"
+    return (
+        "psicología oscura, secretos históricos, datos del universo que asustan"
+    )
 
 
 def generar_guion(tendencias):
   if MODO == "SHORT":
     longitud = (
-        "un guion viral de unas 280 palabras (casi 2 minutos) dividido en 10"
-        " escenas"
+        "un guion ultra-viral de unas 260 palabras (unos 90-120 segundos)"
+        " dividido en 12 escenas cortas y dinámicas"
     )
   else:
     longitud = (
-        "un documental profundo de unas 1600 palabras (más de 10 minutos)"
+        "un documental magnético de unas 1600 palabras (más de 10 minutos)"
         " dividido en 25 escenas"
     )
 
   prompt = f"""
-    Eres un experto en retención viral de YouTube y TikTok en español.
-    Tendencias actuales: {tendencias}.
-    Elige el tema con más potencial de curiosidad o intriga y escribe {longitud}.
-    Devuelve SOLO un JSON válido con esta estructura exacta, sin texto extra ni bloques de código:
+    Eres un guionista experto en vídeos virales de millones de visitas en YouTube y TikTok en español.
+    Tendencias hoy en España: {tendencias}.
+    Elige el tema con mayor potencial viral (o mezcla una tendencia con curiosidad extrema, misterio o psicología).
+    REGLAS DE RETENCIÓN OBLIGATORIAS:
+    - Escena 1: Gancho brutal en los primeros 3 segundos que genere intriga inmediata (prohibido saludar o decir "en este vídeo").
+    - Frases cortas, directas, fáciles de leer en pantalla y con ritmo rápido.
+    - Última escena: Giro final sorprendente o pregunta directa para provocar comentarios.
+    Escribe {longitud}.
+    Devuelve SOLO un JSON válido con esta estructura exacta, sin texto extra:
     {{
-      "titulo": "Título llamativo con gancho",
-      "descripcion": "Descripción optimizada con hashtags #shorts #curiosidades",
+      "titulo": "Título irresistible con curiosidad",
+      "descripcion": "Descripción corta con hashtags #shorts #curiosidades #viral",
       "escenas": [
-        {{"texto": "Frase narrada de la escena 1", "busqueda_ingles": "space galaxy"}}
+        {{"texto": "Frase corta narrada de la escena 1", "busqueda_ingles": "dark mystery galaxy"}}
       ]
     }}
     """
@@ -72,9 +79,17 @@ def generar_guion(tendencias):
   return json.loads(contenido[inicio:fin])
 
 
-async def crear_audio(texto, archivo):
+async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   communicate = edge_tts.Communicate(texto, VOZ)
-  await communicate.save(archivo)
+  submaker = edge_tts.SubMaker()
+  with open(audio_f, "wb") as f:
+    async for chunk in communicate.stream():
+      if chunk["type"] == "audio":
+        f.write(chunk["data"])
+      elif chunk["type"] == "WordBoundary":
+        submaker.feed(chunk)
+  with open(srt_f, "w", encoding="utf-8") as f:
+    f.write(submaker.get_srt())
 
 
 def descargar_clip_pixabay(query, archivo):
@@ -124,15 +139,24 @@ async def main():
   guion = generar_guion(tendencias)
   segmentos = []
   ancho, alto = ("1080", "1920") if MODO == "SHORT" else ("1920", "1080")
+  estilo_sub = (
+      "FontName=Arial,FontSize=22,Bold=1,PrimaryColour=&H0000FFFF,"
+      "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Alignment=10"
+  )
 
   for i, escena in enumerate(guion["escenas"]):
     audio_f = f"a_{i}.mp3"
+    srt_f = f"sub_{i}.srt"
     clip_f = f"v_{i}.mp4"
     seg_f = f"s_{i}.mp4"
-    await crear_audio(escena["texto"], audio_f)
+    await crear_audio_y_subtitulos(escena["texto"], audio_f, srt_f)
     if not descargar_clip_pixabay(escena["busqueda_ingles"], clip_f):
-      descargar_clip_pixabay("abstract background", clip_f)
+      descargar_clip_pixabay("abstract dark background", clip_f)
 
+    filtro = (
+        f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,"
+        f"crop={ancho}:{alto},subtitles={srt_f}:force_style='{estilo_sub}'"
+    )
     cmd = [
         "ffmpeg",
         "-y",
@@ -143,9 +167,7 @@ async def main():
         "-i",
         audio_f,
         "-vf",
-        (
-            f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto}"
-        ),
+        filtro,
         "-c:v",
         "libx264",
         "-preset",
