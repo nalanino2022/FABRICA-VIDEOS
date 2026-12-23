@@ -21,26 +21,22 @@ H = "https://"
 
 def calcular_hora_publicacion():
   ahora_utc = datetime.now(timezone.utc)
-  hora_utc = ahora_utc.hour
-  mejores_horas_utc = {
-      2: (12, 0),
-      3: (14, 0),
-      4: (16, 0),
-      5: (18, 0),
-      6: (19, 30),
-      7: (21, 0),
-      8: (20, 30),
-  }
-  if hora_utc in mejores_horas_utc:
-    h_pub, m_pub = mejores_horas_utc[hora_utc]
-    fecha_pub = ahora_utc.replace(
+  # Mejores horas en UTC (en invierno España son las 13:00, 15:00, 17:00, 19:00, 20:30 y 22:00)
+  mejores_slots_utc = [(12, 0), (14, 0), (16, 0), (18, 0), (19, 30), (21, 0)]
+
+  for h_pub, m_pub in mejores_slots_utc:
+    candidata = ahora_utc.replace(
         hour=h_pub, minute=m_pub, second=0, microsecond=0
     )
-    if fecha_pub <= ahora_utc:
-      fecha_pub += timedelta(days=1)
-  else:
-    fecha_pub = ahora_utc + timedelta(hours=2)
-  return fecha_pub.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Dejamos al menos 30 minutos de margen desde ahora
+    if candidata > ahora_utc + timedelta(minutes=30):
+      return candidata.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+  # Si ya pasaron las 22:00, lo programa para las 13:00 de mañana (nunca a las 00:00)
+  manana = (ahora_utc + timedelta(days=1)).replace(
+      hour=12, minute=0, second=0, microsecond=0
+  )
+  return manana.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def obtener_tendencia():
@@ -90,6 +86,7 @@ def generar_guion(tendencias):
     {instruccion_tema}
     REGLAS OBLIGATORIAS:
     - Escena 1: Gancho brutal en 3 segundos (prohibido saludar).
+    - Cada escena debe ser UNA sola frase clara y cerrada con punto final.
     - Para cada escena dame DOS versiones de la misma frase:
       1) "texto_pantalla": escrita normal y elegante (con cifras y siglas reales como "AP-9", "150", "IA").
       2) "texto_voz": exactamente la misma frase pero con siglas y números escritos con letras tal como se pronuncian en español (ej. "a pe nueve", "ciento cincuenta", "inteligencia artificial").
@@ -137,8 +134,6 @@ def generar_guion(tendencias):
   raise RuntimeError("Ningún modelo gratuito respondió a tiempo.")
 
 
-
-
 def limpiar_para_voz(texto):
   texto = re.sub(r"([A-Za-zÁÉÍÓÚÑáéíóúñ])-?(\d+)", r"\1 \2", texto)
   texto = re.sub(
@@ -167,7 +162,7 @@ def obtener_duracion(archivo):
 
 
 async def generar_narracion_completa(escenas, audio_total, srt_total):
-  print("2. Grabando narracion natural y subtitulos limpios...", flush=True)
+  print("2. Grabando narracion natural con anclaje real...", flush=True)
   frases_voz = [
       limpiar_para_voz(e.get("texto_voz") or e.get("texto", ""))
       for e in escenas
@@ -183,7 +178,7 @@ async def generar_narracion_completa(escenas, audio_total, srt_total):
     async for chunk in communicate.stream():
       if chunk["type"] == "audio":
         f.write(chunk["data"])
-      elif chunk["type"] in ("SentenceBoundary", "WordBoundary"):
+      elif chunk["type"] == "SentenceBoundary":
         marcas.append(chunk)
 
   dur_total = obtener_duracion(audio_total)
@@ -195,29 +190,52 @@ async def generar_narracion_completa(escenas, audio_total, srt_total):
     ms = int((seg - int(seg)) * 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-  # Anclamos los subtitulos escritos normales (texto_pantalla) al tiempo real de cada frase del audio
-  pesos_escena = [len(fv) + 5 for fv in frases_voz]
-  suma_escenas = sum(pesos_escena) or 1
-  duraciones_escenas = [(p / suma_escenas) * dur_total for p in pesos_escena]
-
+  # Anclamos cada frase de pantalla a la marca real SentenceBoundary de Microsoft (cero retraso acumulado)
   idx_srt = 1
-  t_cursor = 0.0
   with open(srt_total, "w", encoding="utf-8") as f:
-    for f_pant, dur_esc in zip(frases_pantalla, duraciones_escenas):
-      palabras = f_pant.split()
-      bloques = [
-          " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
-      ] or [f_pant]
-      paso = dur_esc / len(bloques)
-      for j, b in enumerate(bloques):
-        ini_b = t_cursor + j * paso
-        fin_b = min(t_cursor + (j + 1) * paso, dur_total)
-        f.write(
-            f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
-            f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
-        )
-        idx_srt += 1
-      t_cursor += dur_esc
+    if len(marcas) == len(frases_pantalla):
+      for m, f_pant in zip(marcas, frases_pantalla):
+        t_ini = m["offset"] / 10_000_000
+        d_m = m["duration"] / 10_000_000
+        palabras = f_pant.split()
+        bloques = [
+            " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
+        ] or [f_pant]
+        paso = d_m / len(bloques)
+        for j, b in enumerate(bloques):
+          ini_b = t_ini + j * paso
+          fin_b = min(t_ini + (j + 1) * paso, dur_total)
+          f.write(
+              f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
+              f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
+          )
+          idx_srt += 1
+      duraciones_escenas = [
+          max(1.5, m["duration"] / 10_000_000) for m in marcas
+      ]
+      factor = dur_total / sum(duraciones_escenas)
+      duraciones_escenas = [d * factor for d in duraciones_escenas]
+    else:
+      # Plan B si el numero de marcas difiere: repartimos sobre las marcas reales disponibles
+      t_cursor = 0.0
+      pesos_escena = [len(fv) + 5 for fv in frases_voz]
+      suma_escenas = sum(pesos_escena) or 1
+      duraciones_escenas = [(p / suma_escenas) * dur_total for p in pesos_escena]
+      for f_pant, dur_esc in zip(frases_pantalla, duraciones_escenas):
+        palabras = f_pant.split()
+        bloques = [
+            " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
+        ] or [f_pant]
+        paso = dur_esc / len(bloques)
+        for j, b in enumerate(bloques):
+          ini_b = t_cursor + j * paso
+          fin_b = min(t_cursor + (j + 1) * paso, dur_total)
+          f.write(
+              f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
+              f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
+          )
+          idx_srt += 1
+        t_cursor += dur_esc
 
   return duraciones_escenas
 
@@ -423,5 +441,3 @@ async def main():
 
 if __name__ == "__main__":
   asyncio.run(main())
-
-
