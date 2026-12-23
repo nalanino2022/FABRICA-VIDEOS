@@ -31,6 +31,7 @@ def obtener_tendencia():
     )
 
 def generar_guion(tendencias):
+  print("1. Generando guion con IA...", flush=True)
   if DURACION == "2_MIN":
     longitud = (
         "un guion ultra-viral de unas 260 palabras (unos 90-120 segundos)"
@@ -79,35 +80,37 @@ def generar_guion(tendencias):
       "Content-Type": "application/json",
   }
   modelos_gratis = [
-      "deepseek/deepseek-chat-v3-0324:free",
-      "deepseek/deepseek-r1-0528:free",
       "openrouter/free",
+      "deepseek/deepseek-chat-v3-0324:free",
+      "google/gemini-2.0-flash-exp:free",
   ]
   api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
 
   for modelo in modelos_gratis:
-    data = {
-        "model": modelo,
-        "messages": [{"role": "user", "content": prompt}],
-    }
-    r = requests.post(api_url, headers=headers, json=data, timeout=120)
-    resp_json = r.json()
-    if "choices" in resp_json:
-      contenido = resp_json["choices"][0]["message"]["content"]
-      inicio = contenido.find("{")
-      fin = contenido.rfind("}") + 1
-      if inicio != -1 and fin > inicio:
-        return json.loads(contenido[inicio:fin])
+    try:
+      data = {
+          "model": modelo,
+          "messages": [{"role": "user", "content": prompt}],
+      }
+      r = requests.post(api_url, headers=headers, json=data, timeout=90)
+      resp_json = r.json()
+      if "choices" in resp_json and resp_json["choices"]:
+        msg = resp_json["choices"][0].get("message", {})
+        contenido = msg.get("content") or ""
+        inicio = contenido.find("{")
+        fin = contenido.rfind("}") + 1
+        if inicio != -1 and fin > inicio:
+          print(f"Guion listo usando {modelo}", flush=True)
+          return json.loads(contenido[inicio:fin])
+    except Exception as e:
+      print(f"Reintentando tras fallo en {modelo}: {e}", flush=True)
 
-  raise RuntimeError(
-      "Ningún modelo gratuito respondió a tiempo; reintenta en unos minutos."
-  )
+  raise RuntimeError("Ningún modelo gratuito respondió a tiempo.")
 
 async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   communicate = edge_tts.Communicate(texto, VOZ)
-  await communicate.save(audio_f)
+  await asyncio.wait_for(communicate.save(audio_f), timeout=30)
 
-  # Obtenemos la duración exacta del audio con ffprobe
   res = subprocess.run(
       [
           "ffprobe",
@@ -121,10 +124,12 @@ async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
       ],
       capture_output=True,
       text=True,
+      timeout=15,
   )
   duracion = float(res.stdout.strip() or 5.0)
+  if duracion <= 0.5 or duracion > 60:
+    duracion = 5.0
 
-  # Dividimos el texto en bloques cortos de 4 palabras para subtítulos dinámicos
   palabras = texto.split()
   bloques = [
       " ".join(palabras[i : i + 4]) for i in range(0, len(palabras), 4)
@@ -146,13 +151,15 @@ async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
       t_fin = fmt_tiempo(idx * tiempo_bloque)
       f.write(f"{idx}\n{t_ini} --> {t_fin}\n{bloque.upper()}\n\n")
 
+  return duracion
+
 def descargar_clip_pixabay(query, archivo):
   key = os.environ["PIXABAY_API_KEY"]
   for q_try in [query, "abstract", "nature"]:
     q = urllib.parse.quote(q_try)
     url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=3"
     try:
-      r = requests.get(url, timeout=20).json()
+      r = requests.get(url, timeout=15).json()
       if r.get("hits"):
         videos = r["hits"][0]["videos"]
         link = videos.get("medium", {}).get("url") or videos.get(
@@ -160,12 +167,11 @@ def descargar_clip_pixabay(query, archivo):
         ).get("url")
         if link:
           with open(archivo, "wb") as f:
-            f.write(requests.get(link, timeout=60).content)
+            f.write(requests.get(link, timeout=30).content)
           if os.path.exists(archivo) and os.path.getsize(archivo) > 10000:
             return True
     except Exception:
       pass
-  # Fondo negro de emergencia si Pixabay fallara
   subprocess.run(
       [
           "ffmpeg",
@@ -177,10 +183,12 @@ def descargar_clip_pixabay(query, archivo):
           archivo,
       ],
       check=True,
+      timeout=20,
   )
   return True
 
 def subir_youtube(archivo, titulo, descripcion):
+  print("3. Subiendo video a YouTube...", flush=True)
   token_url = H + "oauth2.googleapis" + ".com/token"
   creds = Credentials(
       None,
@@ -203,6 +211,7 @@ def subir_youtube(archivo, titulo, descripcion):
       part="snippet,status", body=body, media_body=media
   )
   request.execute()
+  print("4. ¡Video subido con exito!", flush=True)
 
 async def main():
   tendencias = obtener_tendencia()
@@ -214,12 +223,14 @@ async def main():
       "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Alignment=10"
   )
 
+  total = len(guion["escenas"])
   for i, escena in enumerate(guion["escenas"]):
+    print(f"2. Procesando escena {i+1}/{total}...", flush=True)
     audio_f = f"a_{i}.mp3"
     srt_f = f"sub_{i}.srt"
     clip_f = f"v_{i}.mp4"
     seg_f = f"s_{i}.mp4"
-    await crear_audio_y_subtitulos(escena["texto"], audio_f, srt_f)
+    dur = await crear_audio_y_subtitulos(escena["texto"], audio_f, srt_f)
     descargar_clip_pixabay(escena["busqueda_ingles"], clip_f)
 
     filtro = (
@@ -235,6 +246,8 @@ async def main():
         clip_f,
         "-i",
         audio_f,
+        "-t",
+        f"{dur:.2f}",
         "-vf",
         filtro,
         "-c:v",
@@ -245,10 +258,9 @@ async def main():
         "yuv420p",
         "-c:a",
         "aac",
-        "-shortest",
         seg_f,
     ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, timeout=60)
     segmentos.append(f"file '{seg_f}'")
 
   with open("lista.txt", "w") as f:
@@ -269,6 +281,7 @@ async def main():
           "final.mp4",
       ],
       check=True,
+      timeout=60,
   )
   subir_youtube("final.mp4", guion["titulo"], guion["descripcion"])
 
