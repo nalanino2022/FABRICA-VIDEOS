@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import edge_tts
@@ -21,18 +22,13 @@ H = "https://"
 
 def calcular_hora_publicacion():
   ahora_utc = datetime.now(timezone.utc)
-  # Mejores horas en UTC (en invierno España son las 13:00, 15:00, 17:00, 19:00, 20:30 y 22:00)
   mejores_slots_utc = [(12, 0), (14, 0), (16, 0), (18, 0), (19, 30), (21, 0)]
-
   for h_pub, m_pub in mejores_slots_utc:
     candidata = ahora_utc.replace(
         hour=h_pub, minute=m_pub, second=0, microsecond=0
     )
-    # Dejamos al menos 30 minutos de margen desde ahora
     if candidata > ahora_utc + timedelta(minutes=30):
       return candidata.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-  # Si ya pasaron las 22:00, lo programa para las 13:00 de mañana (nunca a las 00:00)
   manana = (ahora_utc + timedelta(days=1)).replace(
       hour=12, minute=0, second=0, microsecond=0
   )
@@ -107,8 +103,12 @@ def generar_guion(tendencias):
   }
   modelos_gratis = [
       "openrouter/free",
+      "google/gemma-3-27b-it:free",
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "qwen/qwen-2.5-72b-instruct:free",
+      "mistralai/mistral-small-3.1-24b-instruct:free",
       "deepseek/deepseek-chat-v3-0324:free",
-      "google/gemini-2.0-flash-exp:free",
+      "openrouter/free",
   ]
   api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
 
@@ -128,8 +128,12 @@ def generar_guion(tendencias):
         if inicio != -1 and fin > inicio:
           print(f"Guion listo usando {modelo}", flush=True)
           return json.loads(contenido[inicio:fin])
+      else:
+        print(f"Modelo {modelo} ocupado, probando siguiente...", flush=True)
+        time.sleep(2)
     except Exception as e:
       print(f"Reintentando tras fallo en {modelo}: {e}", flush=True)
+      time.sleep(2)
 
   raise RuntimeError("Ningún modelo gratuito respondió a tiempo.")
 
@@ -190,7 +194,6 @@ async def generar_narracion_completa(escenas, audio_total, srt_total):
     ms = int((seg - int(seg)) * 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-  # Anclamos cada frase de pantalla a la marca real SentenceBoundary de Microsoft (cero retraso acumulado)
   idx_srt = 1
   with open(srt_total, "w", encoding="utf-8") as f:
     if len(marcas) == len(frases_pantalla):
@@ -216,7 +219,6 @@ async def generar_narracion_completa(escenas, audio_total, srt_total):
       factor = dur_total / sum(duraciones_escenas)
       duraciones_escenas = [d * factor for d in duraciones_escenas]
     else:
-      # Plan B si el numero de marcas difiere: repartimos sobre las marcas reales disponibles
       t_cursor = 0.0
       pesos_escena = [len(fv) + 5 for fv in frases_voz]
       suma_escenas = sum(pesos_escena) or 1
