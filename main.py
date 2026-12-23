@@ -155,36 +155,35 @@ def obtener_duracion(archivo):
 
 async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   communicate = edge_tts.Communicate(texto, VOZ)
-  await asyncio.wait_for(communicate.save(audio_f), timeout=30)
+  eventos = []
+  with open(audio_f, "wb") as f:
+    async for chunk in communicate.stream():
+      if chunk["type"] == "audio":
+        f.write(chunk["data"])
+      elif chunk["type"] == "WordBoundary":
+        eventos.append(chunk)
+
   duracion = obtener_duracion(audio_f)
   if duracion <= 0.5 or duracion > 60:
     duracion = 5.0
-
-  palabras = texto.split()
-  bloques = [
-      " ".join(palabras[i : i + 3]) for i in range(0, len(palabras), 3)
-  ] or [texto]
-  pesos = [
-      len(b)
-      + (4 if b.endswith((".", "!", "?")) else (2 if b.endswith(",") else 0))
-      for b in bloques
-  ]
-  total_peso = sum(pesos) or 1
 
   def fmt_tiempo(seg):
     h, m, s = int(seg // 3600), int((seg % 3600) // 60), int(seg % 60)
     ms = int((seg - int(seg)) * 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-  t_actual = 0.0
   with open(srt_f, "w", encoding="utf-8") as f:
-    for idx, (bloque, peso) in enumerate(zip(bloques, pesos), 1):
-      dur_bloque = (peso / total_peso) * duracion
-      f.write(
-          f"{idx}\n{fmt_tiempo(t_actual)} -->"
-          f" {fmt_tiempo(min(t_actual + dur_bloque, duracion))}\n{bloque.upper()}\n\n"
-      )
-      t_actual += dur_bloque
+    if eventos:
+      # Agrupamos de 3 en 3 palabras usando los tiempos exactos de edge-tts (en unidades de 100ns)
+      for idx, i in enumerate(range(0, len(eventos), 3), 1):
+        grupo = eventos[i : i + 3]
+        t_ini = grupo[0]["offset"] / 10_000_000
+        t_fin = (grupo[-1]["offset"] + grupo[-1]["duration"]) / 10_000_000
+        frase = " ".join(e["text"] for e in grupo).upper()
+        f.write(f"{idx}\n{fmt_tiempo(t_ini)} --> {fmt_tiempo(t_fin)}\n{frase}\n\n")
+    else:
+      f.write(f"1\n00:00:00,000 --> {fmt_tiempo(duracion)}\n{texto.upper()}\n\n")
+
   return duracion
 
 
@@ -301,9 +300,10 @@ async def main():
   guion = generar_guion(tendencias)
   segmentos = []
   ancho, alto = ("1080", "1920") if FORMATO == "9:16" else ("1920", "1080")
+  # Subtitulos mas pequenos (FontSize=14), en amarillo brillante y abajo sin tapar el video
   estilo_sub = (
-      "FontName=DejaVu Sans,FontSize=21,Bold=1,PrimaryColour=&H0000FFFF,"
-      "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Alignment=10"
+      "FontName=DejaVu Sans,FontSize=14,Bold=1,PrimaryColour=&H0000FFFF,"
+      "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
   )
 
   total = len(guion["escenas"])
@@ -341,18 +341,16 @@ async def main():
         "-pix_fmt",
         "yuv420p",
         "-c:a",
-        "aac",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        seg_f,
+        "pcm_s16le",
+        seg_f.replace(".mp4", ".mov"),
     ]
     subprocess.run(cmd, check=True, timeout=60)
-    segmentos.append(f"file '{seg_f}'")
+    segmentos.append(f"file '{seg_f.replace('.mp4', '.mov')}'")
 
   with open("lista.txt", "w") as f:
     f.write("\n".join(segmentos))
+
+  # Al unir, copiamos el video ya renderizado y codificamos el audio AAC limpio de una sola vez (cero ruidos)
   subprocess.run(
       [
           "ffmpeg",
@@ -363,12 +361,16 @@ async def main():
           "0",
           "-i",
           "lista.txt",
-          "-c",
+          "-c:v",
           "copy",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "192k",
           "final.mp4",
       ],
       check=True,
-      timeout=60,
+      timeout=90,
   )
   revisar_video("final.mp4")
   subir_youtube("final.mp4", guion["titulo"], guion["descripcion"])
