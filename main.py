@@ -10,11 +10,15 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 import requests
 
-MODO = "SHORT"  # Cambia a "LARGO" para vídeos horizontales de +10 min
+FORMATO = os.environ.get("INPUT_FORMATO", "9:16")
+DURACION = os.environ.get("INPUT_DURACION", "2_MIN")
+TEMA_CUSTOM = os.environ.get("INPUT_TEMA", "").strip()
 VOZ = "es-ES-AlvaroNeural"
 H = "https://"
 
 def obtener_tendencia():
+  if TEMA_CUSTOM:
+    return TEMA_CUSTOM
   url = H + "trends.google" + ".es/trending/rss?geo=ES"
   try:
     resp = requests.get(url, timeout=15)
@@ -27,10 +31,15 @@ def obtener_tendencia():
     )
 
 def generar_guion(tendencias):
-  if MODO == "SHORT":
+  if DURACION == "2_MIN":
     longitud = (
         "un guion ultra-viral de unas 260 palabras (unos 90-120 segundos)"
-        " dividido en 12 escenas cortas y dinámicas"
+        " dividido en 12 escenas cortas"
+    )
+  elif DURACION == "3_MIN":
+    longitud = (
+        "un guion viral completo de unas 420 palabras (casi 3 minutos) dividido"
+        " en 16 escenas dinámicas"
     )
   else:
     longitud = (
@@ -38,10 +47,19 @@ def generar_guion(tendencias):
         " dividido en 25 escenas"
     )
 
+  instruccion_tema = (
+      f"Escribe sobre este tema exacto: {tendencias}."
+      if TEMA_CUSTOM
+      else (
+          f"Tendencias hoy en España: {tendencias}. Elige el tema con mayor"
+          " potencial viral (o mezcla una tendencia con curiosidad extrema,"
+          " misterio o psicología)."
+      )
+  )
+
   prompt = f"""
     Eres un guionista experto en vídeos virales de millones de visitas en YouTube y TikTok en español.
-    Tendencias hoy en España: {tendencias}.
-    Elige el tema con mayor potencial viral (o mezcla una tendencia con curiosidad extrema, misterio o psicología).
+    {instruccion_tema}
     REGLAS DE RETENCIÓN OBLIGATORIAS:
     - Escena 1: Gancho brutal en los primeros 3 segundos que genere intriga inmediata (prohibido saludar o decir "en este vídeo").
     - Frases cortas, directas, fáciles de leer en pantalla y con ritmo rápido.
@@ -80,8 +98,6 @@ def generar_guion(tendencias):
       fin = contenido.rfind("}") + 1
       if inicio != -1 and fin > inicio:
         return json.loads(contenido[inicio:fin])
-    else:
-      print(f"Aviso con {modelo}:", resp_json)
 
   raise RuntimeError(
       "Ningún modelo gratuito respondió a tiempo; reintenta en unos minutos."
@@ -89,31 +105,80 @@ def generar_guion(tendencias):
 
 async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   communicate = edge_tts.Communicate(texto, VOZ)
-  submaker = edge_tts.SubMaker()
-  with open(audio_f, "wb") as f:
-    async for chunk in communicate.stream():
-      if chunk["type"] == "audio":
-        f.write(chunk["data"])
-      elif chunk["type"] == "WordBoundary":
-        submaker.feed(chunk)
+  await communicate.save(audio_f)
+
+  # Obtenemos la duración exacta del audio con ffprobe
+  res = subprocess.run(
+      [
+          "ffprobe",
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "default=noprint_wrappers=1:nokey=1",
+          audio_f,
+      ],
+      capture_output=True,
+      text=True,
+  )
+  duracion = float(res.stdout.strip() or 5.0)
+
+  # Dividimos el texto en bloques cortos de 4 palabras para subtítulos dinámicos
+  palabras = texto.split()
+  bloques = [
+      " ".join(palabras[i : i + 4]) for i in range(0, len(palabras), 4)
+  ]
+  if not bloques:
+    bloques = [texto]
+  tiempo_bloque = duracion / len(bloques)
+
+  def fmt_tiempo(seg):
+    h = int(seg // 3600)
+    m = int((seg % 3600) // 60)
+    s = int(seg % 60)
+    ms = int((seg - int(seg)) * 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
   with open(srt_f, "w", encoding="utf-8") as f:
-    f.write(submaker.get_srt())
+    for idx, bloque in enumerate(bloques, 1):
+      t_ini = fmt_tiempo((idx - 1) * tiempo_bloque)
+      t_fin = fmt_tiempo(idx * tiempo_bloque)
+      f.write(f"{idx}\n{t_ini} --> {t_fin}\n{bloque.upper()}\n\n")
 
 def descargar_clip_pixabay(query, archivo):
   key = os.environ["PIXABAY_API_KEY"]
-  q = urllib.parse.quote(query)
-  url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=3"
-  r = requests.get(url, timeout=20).json()
-  if r.get("hits"):
-    videos = r["hits"][0]["videos"]
-    link = videos.get("medium", {}).get("url") or videos.get("small", {}).get(
-        "url"
-    )
-    if link:
-      with open(archivo, "wb") as f:
-        f.write(requests.get(link, timeout=60).content)
-      return True
-  return False
+  for q_try in [query, "abstract", "nature"]:
+    q = urllib.parse.quote(q_try)
+    url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=3"
+    try:
+      r = requests.get(url, timeout=20).json()
+      if r.get("hits"):
+        videos = r["hits"][0]["videos"]
+        link = videos.get("medium", {}).get("url") or videos.get(
+            "small", {}
+        ).get("url")
+        if link:
+          with open(archivo, "wb") as f:
+            f.write(requests.get(link, timeout=60).content)
+          if os.path.exists(archivo) and os.path.getsize(archivo) > 10000:
+            return True
+    except Exception:
+      pass
+  # Fondo negro de emergencia si Pixabay fallara
+  subprocess.run(
+      [
+          "ffmpeg",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=black:s=1080x1920:d=5",
+          archivo,
+      ],
+      check=True,
+  )
+  return True
 
 def subir_youtube(archivo, titulo, descripcion):
   token_url = H + "oauth2.googleapis" + ".com/token"
@@ -143,9 +208,9 @@ async def main():
   tendencias = obtener_tendencia()
   guion = generar_guion(tendencias)
   segmentos = []
-  ancho, alto = ("1080", "1920") if MODO == "SHORT" else ("1920", "1080")
+  ancho, alto = ("1080", "1920") if FORMATO == "9:16" else ("1920", "1080")
   estilo_sub = (
-      "FontName=Arial,FontSize=22,Bold=1,PrimaryColour=&H0000FFFF,"
+      "FontName=DejaVu Sans,FontSize=20,Bold=1,PrimaryColour=&H0000FFFF,"
       "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Alignment=10"
   )
 
@@ -155,8 +220,7 @@ async def main():
     clip_f = f"v_{i}.mp4"
     seg_f = f"s_{i}.mp4"
     await crear_audio_y_subtitulos(escena["texto"], audio_f, srt_f)
-    if not descargar_clip_pixabay(escena["busqueda_ingles"], clip_f):
-      descargar_clip_pixabay("abstract dark background", clip_f)
+    descargar_clip_pixabay(escena["busqueda_ingles"], clip_f)
 
     filtro = (
         f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,"
@@ -177,6 +241,8 @@ async def main():
         "libx264",
         "-preset",
         "veryfast",
+        "-pix_fmt",
+        "yuv420p",
         "-c:a",
         "aac",
         "-shortest",
