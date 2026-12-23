@@ -89,7 +89,7 @@ def generar_guion(tendencias):
     {instruccion_tema}
     REGLAS DE RETENCIÓN:
     - Escena 1: Gancho brutal en 3 segundos (prohibido saludar).
-    - Frases cortas, directas y con ritmo rápido.
+    - Escribe como se habla de forma natural y fluida, sin puntos innecesarios a mitad de frase.
     - Última escena: Giro final o pregunta para provocar comentarios.
     Escribe {longitud}.
     Devuelve SOLO un JSON válido con esta estructura exacta, sin texto extra:
@@ -97,7 +97,7 @@ def generar_guion(tendencias):
       "titulo": "Título irresistible con curiosidad",
       "descripcion": "Descripción corta con hashtags #shorts #curiosidades #viral",
       "escenas": [
-        {{"texto": "Frase corta narrada de la escena 1", "busqueda_ingles": "dark mystery galaxy"}}
+        {{"texto": "Frase narrada de la escena 1", "busqueda_ingles": "dark mystery galaxy"}}
       ]
     }}
     """
@@ -134,6 +134,7 @@ def generar_guion(tendencias):
   raise RuntimeError("Ningún modelo gratuito respondió a tiempo.")
 
 
+
 def obtener_duracion(archivo):
   res = subprocess.run(
       [
@@ -153,50 +154,53 @@ def obtener_duracion(archivo):
   return float(res.stdout.strip() or 0.0)
 
 
-async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
-  communicate = edge_tts.Communicate(texto, VOZ)
-  await asyncio.wait_for(communicate.save(audio_f), timeout=30)
+async def generar_narracion_completa(escenas, audio_total, srt_total):
+  print("2. Grabando narracion continua en una sola toma...", flush=True)
+  texto_completo = " ".join(e["texto"].strip() for e in escenas)
+  # Velocidad +8% para ritmo dinamico y natural de YouTube/TikTok
+  communicate = edge_tts.Communicate(texto_completo, VOZ, rate="+8%")
+  await asyncio.wait_for(communicate.save(audio_total), timeout=60)
 
-  if not os.path.exists(audio_f) or os.path.getsize(audio_f) < 1000:
-    raise RuntimeError(f"Error: el audio {audio_f} se genero vacio.")
+  dur_total = obtener_duracion(audio_total)
+  if dur_total < 10:
+    raise RuntimeError("Error: el audio completo quedo demasiado corto.")
 
-  duracion = obtener_duracion(audio_f)
-  if duracion <= 0.5 or duracion > 60:
-    duracion = 5.0
+  # Calculamos duracion proporcional de cada escena sobre el audio continuo
+  vocales = set("aeiouáéíóúAEIOUÁÉÍÓÚ")
+  pesos_escena = [
+      sum(1 for c in e["texto"] if c in vocales) + 2 for e in escenas
+  ]
+  suma_escenas = sum(pesos_escena) or 1
+  duraciones_escenas = [(p / suma_escenas) * dur_total for p in pesos_escena]
 
-  # Subtitulos ultracortos de 2 en 2 palabras sincronizados por vocales y pausas
-  palabras = texto.split()
+  # Subtitulos de 2 en 2 palabras sincronizados sobre la linea temporal unica
+  palabras = texto_completo.split()
   bloques = [
       " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
-  ] or [texto]
-  vocales = set("aeiouáéíóúAEIOUÁÉÍÓÚ")
-
-  pesos = []
-  for b in bloques:
-    num_vocales = sum(1 for c in b if c in vocales) or 1
-    pausa = (
-        3.5
-        if b.endswith((".", "!", "?"))
-        else (1.8 if b.endswith((",", ";", ":")) else 0)
-    )
-    pesos.append(num_vocales + pausa)
-  total_peso = sum(pesos) or 1
+  ] or [texto_completo]
+  pesos_b = [
+      (sum(1 for c in b if c in vocales) or 1)
+      + (1.5 if b.endswith((".", "!", "?")) else 0)
+      for b in bloques
+  ]
+  suma_b = sum(pesos_b) or 1
 
   def fmt_tiempo(seg):
     h, m, s = int(seg // 3600), int((seg % 3600) // 60), int(seg % 60)
     ms = int((seg - int(seg)) * 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-  t_actual = 0.0
-  with open(srt_f, "w", encoding="utf-8") as f:
-    for idx, (bloque, peso) in enumerate(zip(bloques, pesos), 1):
-      dur_bloque = (peso / total_peso) * duracion
+  t_act = 0.0
+  with open(srt_total, "w", encoding="utf-8") as f:
+    for idx, (bloque, p) in enumerate(zip(bloques, pesos_b), 1):
+      d_b = (p / suma_b) * dur_total
       f.write(
-          f"{idx}\n{fmt_tiempo(t_actual)} -->"
-          f" {fmt_tiempo(min(t_actual + dur_bloque, duracion))}\n{bloque.upper()}\n\n"
+          f"{idx}\n{fmt_tiempo(t_act)} -->"
+          f" {fmt_tiempo(min(t_act + d_b, dur_total))}\n{bloque.upper()}\n\n"
       )
-      t_actual += dur_bloque
-  return duracion
+      t_act += d_b
+
+  return duraciones_escenas
 
 
 def descargar_clip_pixabay(query, archivo, ancho, alto):
@@ -235,7 +239,7 @@ def descargar_clip_pixabay(query, archivo, ancho, alto):
 
 
 def revisar_video(archivo):
-  print("3. Inspector de Calidad revisando el video final...", flush=True)
+  print("4. Inspector de Calidad revisando el video final...", flush=True)
   if not os.path.exists(archivo) or os.path.getsize(archivo) < 200000:
     raise RuntimeError("CALIDAD RECHAZADA: Archivo vacio o muy pequeno.")
   cmd_v = [
@@ -277,7 +281,7 @@ def revisar_video(archivo):
 def subir_youtube(archivo, titulo, descripcion):
   fecha_programada = calcular_hora_publicacion()
   print(
-      f"4. Subiendo y programando video para {fecha_programada}...", flush=True
+      f"5. Subiendo y programando video para {fecha_programada}...", flush=True
   )
   token_url = H + "oauth2.googleapis" + ".com/token"
   creds = Credentials(
@@ -304,33 +308,28 @@ def subir_youtube(archivo, titulo, descripcion):
   youtube.videos().insert(
       part="snippet,status", body=body, media_body=media
   ).execute()
-  print("5. ¡Video subido y programado con exito!", flush=True)
+  print("6. ¡Video subido y programado con exito!", flush=True)
 
 
 async def main():
   tendencias = obtener_tendencia()
   guion = generar_guion(tendencias)
-  segmentos = []
-  ancho, alto = ("1080", "1920") if FORMATO == "9:16" else ("1920", "1080")
-  estilo_sub = (
-      "FontName=DejaVu Sans,FontSize=13,Bold=1,PrimaryColour=&H0000FFFF,"
-      "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
+  escenas = guion["escenas"]
+  duraciones = await generar_narracion_completa(
+      escenas, "voz_total.mp3", "subs_total.srt"
   )
 
-  total = len(guion["escenas"])
-  for i, escena in enumerate(guion["escenas"]):
-    print(f"2. Procesando escena {i+1}/{total}...", flush=True)
-    audio_f, srt_f, clip_f, seg_f = (
-        f"a_{i}.mp3",
-        f"sub_{i}.srt",
-        f"v_{i}.mp4",
-        f"s_{i}.mov",
-    )
-    dur = await crear_audio_y_subtitulos(escena["texto"], audio_f, srt_f)
+  segmentos = []
+  ancho, alto = ("1080", "1920") if FORMATO == "9:16" else ("1920", "1080")
+  total = len(escenas)
+
+  for i, (escena, dur) in enumerate(zip(escenas, duraciones)):
+    print(f"3. Montando clip {i+1}/{total}...", flush=True)
+    clip_f, seg_f = f"v_{i}.mp4", f"s_{i}.mp4"
     descargar_clip_pixabay(escena["busqueda_ingles"], clip_f, ancho, alto)
     filtro = (
         f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,"
-        f"crop={ancho}:{alto},fps=30,subtitles={srt_f}:force_style='{estilo_sub}'"
+        f"crop={ancho}:{alto},fps=30"
     )
     cmd = [
         "ffmpeg",
@@ -339,24 +338,17 @@ async def main():
         "-1",
         "-i",
         clip_f,
-        "-i",
-        audio_f,
         "-t",
         f"{dur:.2f}",
         "-vf",
         filtro,
+        "-an",
         "-c:v",
         "libx264",
         "-preset",
         "veryfast",
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "pcm_s16le",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
         seg_f,
     ]
     subprocess.run(cmd, check=True, timeout=60)
@@ -375,20 +367,50 @@ async def main():
           "0",
           "-i",
           "lista.txt",
-          "-c:v",
+          "-c",
           "copy",
+          "video_mudo.mp4",
+      ],
+      check=True,
+      timeout=60,
+  )
+
+  # Pegamos la voz continua y quemamos los subtitulos sincronizados en un solo paso final
+  estilo_sub = (
+      "FontName=DejaVu Sans,FontSize=13,Bold=1,PrimaryColour=&H0000FFFF,"
+      "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
+  )
+  subprocess.run(
+      [
+          "ffmpeg",
+          "-y",
+          "-i",
+          "video_mudo.mp4",
+          "-i",
+          "voz_total.mp3",
+          "-vf",
+          f"subtitles=subs_total.srt:force_style='{estilo_sub}'",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-pix_fmt",
+          "yuv420p",
           "-c:a",
           "aac",
           "-b:a",
           "192k",
+          "-shortest",
           "final.mp4",
       ],
       check=True,
-      timeout=90,
+      timeout=120,
   )
+
   revisar_video("final.mp4")
   subir_youtube("final.mp4", guion["titulo"], guion["descripcion"])
 
 
 if __name__ == "__main__":
   asyncio.run(main())
+
