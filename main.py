@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 import subprocess
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -87,9 +88,11 @@ def generar_guion(tendencias):
   prompt = f"""
     Eres un guionista experto en vídeos virales de millones de visitas en YouTube y TikTok en español.
     {instruccion_tema}
-    REGLAS DE RETENCIÓN:
+    REGLAS OBLIGATORIAS:
     - Escena 1: Gancho brutal en 3 segundos (prohibido saludar).
-    - Escribe como se habla de forma natural y fluida, sin puntos innecesarios a mitad de frase.
+    - Para cada escena dame DOS versiones de la misma frase:
+      1) "texto_pantalla": escrita normal y elegante (con cifras y siglas reales como "AP-9", "150", "IA").
+      2) "texto_voz": exactamente la misma frase pero con siglas y números escritos con letras tal como se pronuncian en español (ej. "a pe nueve", "ciento cincuenta", "inteligencia artificial").
     - Última escena: Giro final o pregunta para provocar comentarios.
     Escribe {longitud}.
     Devuelve SOLO un JSON válido con esta estructura exacta, sin texto extra:
@@ -97,7 +100,7 @@ def generar_guion(tendencias):
       "titulo": "Título irresistible con curiosidad",
       "descripcion": "Descripción corta con hashtags #shorts #curiosidades #viral",
       "escenas": [
-        {{"texto": "Frase narrada de la escena 1", "busqueda_ingles": "dark mystery galaxy"}}
+        {{"texto_pantalla": "La autopista AP-9 esconde un secreto.", "texto_voz": "La autopista a pe nueve esconde un secreto.", "busqueda_ingles": "highway night mystery"}}
       ]
     }}
     """
@@ -135,6 +138,15 @@ def generar_guion(tendencias):
 
 
 
+
+def limpiar_para_voz(texto):
+  texto = re.sub(r"([A-Za-zÁÉÍÓÚÑáéíóúñ])-?(\d+)", r"\1 \2", texto)
+  texto = re.sub(
+      r"\b([A-ZÁÉÍÓÚÑ]{2,5})\b", lambda m: " ".join(m.group(1)), texto
+  )
+  return texto
+
+
 def obtener_duracion(archivo):
   res = subprocess.run(
       [
@@ -155,50 +167,57 @@ def obtener_duracion(archivo):
 
 
 async def generar_narracion_completa(escenas, audio_total, srt_total):
-  print("2. Grabando narracion continua en una sola toma...", flush=True)
-  texto_completo = " ".join(e["texto"].strip() for e in escenas)
-  # Velocidad +8% para ritmo dinamico y natural de YouTube/TikTok
-  communicate = edge_tts.Communicate(texto_completo, VOZ, rate="+8%")
-  await asyncio.wait_for(communicate.save(audio_total), timeout=60)
+  print("2. Grabando narracion natural y subtitulos limpios...", flush=True)
+  frases_voz = [
+      limpiar_para_voz(e.get("texto_voz") or e.get("texto", ""))
+      for e in escenas
+  ]
+  frases_pantalla = [
+      (e.get("texto_pantalla") or e.get("texto", "")).strip() for e in escenas
+  ]
+  texto_completo_voz = " ".join(frases_voz)
+
+  communicate = edge_tts.Communicate(texto_completo_voz, VOZ, rate="+6%")
+  marcas = []
+  with open(audio_total, "wb") as f:
+    async for chunk in communicate.stream():
+      if chunk["type"] == "audio":
+        f.write(chunk["data"])
+      elif chunk["type"] in ("SentenceBoundary", "WordBoundary"):
+        marcas.append(chunk)
 
   dur_total = obtener_duracion(audio_total)
   if dur_total < 10:
     raise RuntimeError("Error: el audio completo quedo demasiado corto.")
-
-  # Calculamos duracion proporcional de cada escena sobre el audio continuo
-  vocales = set("aeiouáéíóúAEIOUÁÉÍÓÚ")
-  pesos_escena = [
-      sum(1 for c in e["texto"] if c in vocales) + 2 for e in escenas
-  ]
-  suma_escenas = sum(pesos_escena) or 1
-  duraciones_escenas = [(p / suma_escenas) * dur_total for p in pesos_escena]
-
-  # Subtitulos de 2 en 2 palabras sincronizados sobre la linea temporal unica
-  palabras = texto_completo.split()
-  bloques = [
-      " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
-  ] or [texto_completo]
-  pesos_b = [
-      (sum(1 for c in b if c in vocales) or 1)
-      + (1.5 if b.endswith((".", "!", "?")) else 0)
-      for b in bloques
-  ]
-  suma_b = sum(pesos_b) or 1
 
   def fmt_tiempo(seg):
     h, m, s = int(seg // 3600), int((seg % 3600) // 60), int(seg % 60)
     ms = int((seg - int(seg)) * 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-  t_act = 0.0
+  # Anclamos los subtitulos escritos normales (texto_pantalla) al tiempo real de cada frase del audio
+  pesos_escena = [len(fv) + 5 for fv in frases_voz]
+  suma_escenas = sum(pesos_escena) or 1
+  duraciones_escenas = [(p / suma_escenas) * dur_total for p in pesos_escena]
+
+  idx_srt = 1
+  t_cursor = 0.0
   with open(srt_total, "w", encoding="utf-8") as f:
-    for idx, (bloque, p) in enumerate(zip(bloques, pesos_b), 1):
-      d_b = (p / suma_b) * dur_total
-      f.write(
-          f"{idx}\n{fmt_tiempo(t_act)} -->"
-          f" {fmt_tiempo(min(t_act + d_b, dur_total))}\n{bloque.upper()}\n\n"
-      )
-      t_act += d_b
+    for f_pant, dur_esc in zip(frases_pantalla, duraciones_escenas):
+      palabras = f_pant.split()
+      bloques = [
+          " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
+      ] or [f_pant]
+      paso = dur_esc / len(bloques)
+      for j, b in enumerate(bloques):
+        ini_b = t_cursor + j * paso
+        fin_b = min(t_cursor + (j + 1) * paso, dur_total)
+        f.write(
+            f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
+            f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
+        )
+        idx_srt += 1
+      t_cursor += dur_esc
 
   return duraciones_escenas
 
@@ -324,7 +343,7 @@ async def main():
   total = len(escenas)
 
   for i, (escena, dur) in enumerate(zip(escenas, duraciones)):
-    print(f"3. Montando clip {i+1}/{total}...", flush=True)
+    print(f"3. Preparando clip {i+1}/{total}...", flush=True)
     clip_f, seg_f = f"v_{i}.mp4", f"s_{i}.mp4"
     descargar_clip_pixabay(escena["busqueda_ingles"], clip_f, ancho, alto)
     filtro = (
@@ -346,7 +365,9 @@ async def main():
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        "ultrafast",
+        "-crf",
+        "18",
         "-pix_fmt",
         "yuv420p",
         seg_f,
@@ -357,6 +378,10 @@ async def main():
   with open("lista.txt", "w") as f:
     f.write("\n".join(segmentos))
 
+  estilo_sub = (
+      "FontName=DejaVu Sans,FontSize=13,Bold=1,PrimaryColour=&H0000FFFF,"
+      "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
+  )
   subprocess.run(
       [
           "ffmpeg",
@@ -367,33 +392,18 @@ async def main():
           "0",
           "-i",
           "lista.txt",
-          "-c",
-          "copy",
-          "video_mudo.mp4",
-      ],
-      check=True,
-      timeout=60,
-  )
-
-  # Pegamos la voz continua y quemamos los subtitulos sincronizados en un solo paso final
-  estilo_sub = (
-      "FontName=DejaVu Sans,FontSize=13,Bold=1,PrimaryColour=&H0000FFFF,"
-      "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
-  )
-  subprocess.run(
-      [
-          "ffmpeg",
-          "-y",
-          "-i",
-          "video_mudo.mp4",
           "-i",
           "voz_total.mp3",
           "-vf",
-          f"subtitles=subs_total.srt:force_style='{estilo_sub}'",
+          f"fps=30,subtitles=subs_total.srt:force_style='{estilo_sub}'",
           "-c:v",
           "libx264",
           "-preset",
           "veryfast",
+          "-r",
+          "30",
+          "-g",
+          "30",
           "-pix_fmt",
           "yuv420p",
           "-c:a",
@@ -413,4 +423,5 @@ async def main():
 
 if __name__ == "__main__":
   asyncio.run(main())
+
 
