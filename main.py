@@ -79,29 +79,25 @@ def generar_guion(tendencias):
       "Content-Type": "application/json",
   }
   modelos_gratis = [
-      "openrouter/free",
       "deepseek/deepseek-chat-v3-0324:free",
-      "google/gemini-2.0-flash-exp:free",
+      "deepseek/deepseek-r1-0528:free",
+      "openrouter/free",
   ]
   api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
 
   for modelo in modelos_gratis:
-    try:
-      data = {
-          "model": modelo,
-          "messages": [{"role": "user", "content": prompt}],
-      }
-      r = requests.post(api_url, headers=headers, json=data, timeout=120)
-      resp_json = r.json()
-      if "choices" in resp_json and resp_json["choices"]:
-        msg = resp_json["choices"][0].get("message", {})
-        contenido = msg.get("content") or ""
-        inicio = contenido.find("{")
-        fin = contenido.rfind("}") + 1
-        if inicio != -1 and fin > inicio:
-          return json.loads(contenido[inicio:fin])
-    except Exception as e:
-      print(f"Reintentando con siguiente modelo tras fallo en {modelo}: {e}")
+    data = {
+        "model": modelo,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    r = requests.post(api_url, headers=headers, json=data, timeout=120)
+    resp_json = r.json()
+    if "choices" in resp_json:
+      contenido = resp_json["choices"][0]["message"]["content"]
+      inicio = contenido.find("{")
+      fin = contenido.rfind("}") + 1
+      if inicio != -1 and fin > inicio:
+        return json.loads(contenido[inicio:fin])
 
   raise RuntimeError(
       "Ningún modelo gratuito respondió a tiempo; reintenta en unos minutos."
@@ -111,6 +107,7 @@ async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   communicate = edge_tts.Communicate(texto, VOZ)
   await communicate.save(audio_f)
 
+  # Obtenemos la duración exacta del audio con ffprobe
   res = subprocess.run(
       [
           "ffprobe",
@@ -127,6 +124,7 @@ async def crear_audio_y_subtitulos(texto, audio_f, srt_f):
   )
   duracion = float(res.stdout.strip() or 5.0)
 
+  # Dividimos el texto en bloques cortos de 4 palabras para subtítulos dinámicos
   palabras = texto.split()
   bloques = [
       " ".join(palabras[i : i + 4]) for i in range(0, len(palabras), 4)
@@ -167,6 +165,7 @@ def descargar_clip_pixabay(query, archivo):
             return True
     except Exception:
       pass
+  # Fondo negro de emergencia si Pixabay fallara
   subprocess.run(
       [
           "ffmpeg",
