@@ -14,26 +14,24 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 import requests
 
-FORMATO = os.environ.get("INPUT_FORMATO", "9:16")
-DURACION = os.environ.get("INPUT_DURACION", "2_MIN")
+FORMATO = os.environ.get("INPUT_FORMATO", "9:16").strip()
+DURACION = os.environ.get("INPUT_DURACION", "2_MIN").strip()
 TEMA_CUSTOM = os.environ.get("INPUT_TEMA", "").strip()
 
-# Voces naturales en español de España:
-# "es-ES-XimenaNeural" (femenina, muy expresiva) o "es-ES-AlvaroNeural" (masculina)
 VOZ = "es-ES-XimenaNeural"
 H = "https://"
 
 
 def calcular_hora_publicacion():
   ahora_utc = datetime.now(timezone.utc)
-  # Cada ejecucion nocturna (01h a 06h UTC) programa su video en una franja distinta del dia
   mapa_nocturno = {
-      1: (12, 0),  # 13:00 España
-      2: (14, 0),  # 15:00 España
-      3: (16, 0),  # 17:00 España
-      4: (18, 0),  # 19:00 España
-      5: (19, 30),  # 20:30 España
-      6: (21, 0),  # 22:00 España
+      0: (17, 0),  # 18:00 España (Video largo cada 3 dias)
+      1: (12, 0),  # 13:00 España (Short 1)
+      2: (14, 0),  # 15:00 España (Short 2)
+      3: (16, 0),  # 17:00 España (Short 3)
+      4: (18, 0),  # 19:00 España (Short 4)
+      5: (19, 30),  # 20:30 España (Short 5)
+      6: (21, 0),  # 22:00 España (Short 6)
   }
   if ahora_utc.hour in mapa_nocturno:
     h_pub, m_pub = mapa_nocturno[ahora_utc.hour]
@@ -62,7 +60,11 @@ def obtener_tendencia():
   try:
     resp = requests.get(url, headers=headers, timeout=15)
     root = ET.fromstring(resp.content)
-    temas = [item.find("title").text for item in root.findall(".//item")[:10]]
+    temas = [
+        item.find("title").text
+        for item in root.findall(".//item")[:10]
+        if item.find("title") is not None
+    ]
     if temas:
       seleccion = random.sample(temas, min(4, len(temas)))
       return ", ".join(seleccion)
@@ -81,22 +83,34 @@ def obtener_tendencia():
 
 
 def generar_guion(tendencias):
-  print(f"1. Generando guion con IA sobre: {tendencias}...", flush=True)
+  print(
+      f"1. Generando guion ({FORMATO} | {DURACION}) sobre: {tendencias}...",
+      flush=True,
+  )
   if DURACION == "2_MIN":
     longitud = (
         "un guion viral de unas 220 palabras (unos 85 segundos) dividido en 12"
         " escenas cortas"
     )
+    min_escenas = 8
   elif DURACION == "3_MIN":
     longitud = (
         "un guion viral completo de unas 380 palabras (casi 3 minutos) dividido"
         " en 16 escenas dinámicas"
     )
+    min_escenas = 12
   else:
     longitud = (
-        "un documental magnético de unas 1400 palabras (unos 10 minutos)"
-        " dividido en 25 escenas"
+        "un documental profundo y magnético de al menos 1650 palabras (entre"
+        " 10 y 12 minutos de narración) dividido en 35 escenas detalladas"
     )
+    min_escenas = 22
+
+  tag_formato = (
+      "#shorts #curiosidades #sabiasque"
+      if FORMATO == "9:16"
+      else "#documental #curiosidades #historia"
+  )
 
   instruccion_tema = (
       f"Escribe sobre este tema exacto: {tendencias}."
@@ -108,7 +122,7 @@ def generar_guion(tendencias):
   )
 
   prompt = f"""
-    Eres un guionista experto en vídeos virales de YouTube y TikTok en español de España.
+    Eres un guionista experto en vídeos virales de YouTube en español de España.
     {instruccion_tema}
     REGLAS OBLIGATORIAS:
     - Escena 1: Gancho impactante en 3 segundos (prohibido saludar).
@@ -121,7 +135,7 @@ def generar_guion(tendencias):
     Devuelve SOLO un objeto JSON válido, sin bloques markdown ni texto extra:
     {{
       "titulo": "Pon aquí un título real, llamativo y corto (máximo 65 caracteres)",
-      "descripcion": "Descripción breve del vídeo con hashtags #shorts #curiosidades #sabiasque",
+      "descripcion": "Descripción breve del vídeo con hashtags {tag_formato}",
       "escenas": [
         {{"texto_pantalla": "Ejemplo de frase en pantalla.", "texto_voz": "Ejemplo de frase en voz.", "busqueda_ingles": "mystery night city"}}
       ]
@@ -148,7 +162,7 @@ def generar_guion(tendencias):
           "temperature": 0.85,
           "messages": [{"role": "user", "content": prompt}],
       }
-      r = requests.post(api_url, headers=headers, json=data, timeout=90)
+      r = requests.post(api_url, headers=headers, json=data, timeout=120)
       resp_json = r.json()
       if "choices" in resp_json and resp_json["choices"]:
         msg = resp_json["choices"][0].get("message", {})
@@ -156,21 +170,24 @@ def generar_guion(tendencias):
         inicio = contenido.find("{")
         fin = contenido.rfind("}") + 1
         if inicio != -1 and fin > inicio:
-          guion = json.loads(contenido[inicio:fin])
+          guion = json.loads(contenido[inicio:fin], strict=False)
           titulo = str(guion.get("titulo", "")).strip()
           escenas = guion.get("escenas", [])
           if (
               len(titulo) > 8
               and titulo.lower() not in ["titulo", "título", "sin titulo"]
-              and len(escenas) >= 5
+              and len(escenas) >= min_escenas
           ):
             print(
-                f"Guion listo usando {modelo} | Titulo: {titulo}", flush=True
+                f"Guion listo usando {modelo} ({len(escenas)} escenas) |"
+                f" Titulo: {titulo}",
+                flush=True,
             )
             return guion
           else:
             print(
-                f"Modelo {modelo} devolvio titulo/guion invalido ('{titulo}'),"
+                f"Modelo {modelo} devolvio guion insuficiente"
+                f" ({len(escenas)}/{min_escenas} escenas o titulo '{titulo}'),"
                 " reintentando...",
                 flush=True,
             )
@@ -283,7 +300,7 @@ async def generar_narracion_completa(escenas, audio_total, srt_total):
           audio_total,
       ],
       check=True,
-      timeout=30,
+      timeout=60,
   )
 
   return duraciones_escenas
@@ -452,10 +469,17 @@ async def main():
   with open("lista.txt", "w") as f:
     f.write("\n".join(segmentos))
 
-  estilo_sub = (
-      "FontName=DejaVu Sans,FontSize=13,Bold=1,PrimaryColour=&H0000FFFF,"
-      "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
-  )
+  if FORMATO == "9:16":
+    estilo_sub = (
+        "FontName=DejaVu Sans,FontSize=13,Bold=1,PrimaryColour=&H0000FFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=55"
+    )
+  else:
+    estilo_sub = (
+        "FontName=DejaVu Sans,FontSize=16,Bold=1,PrimaryColour=&H0000FFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=30"
+    )
+
   subprocess.run(
       [
           "ffmpeg",
@@ -488,7 +512,7 @@ async def main():
           "final.mp4",
       ],
       check=True,
-      timeout=120,
+      timeout=900,
   )
 
   revisar_video("final.mp4")
