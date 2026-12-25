@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import random
 import re
 import subprocess
 import time
@@ -16,12 +17,30 @@ import requests
 FORMATO = os.environ.get("INPUT_FORMATO", "9:16")
 DURACION = os.environ.get("INPUT_DURACION", "2_MIN")
 TEMA_CUSTOM = os.environ.get("INPUT_TEMA", "").strip()
-VOZ = "es-ES-AlvaroNeural"
+
+# Voces naturales en español de España:
+# "es-ES-XimenaNeural" (femenina, muy expresiva) o "es-ES-AlvaroNeural" (masculina)
+VOZ = "es-ES-XimenaNeural"
 H = "https://"
 
 
 def calcular_hora_publicacion():
   ahora_utc = datetime.now(timezone.utc)
+  # Cada ejecucion nocturna (01h a 06h UTC) programa su video en una franja distinta del dia
+  mapa_nocturno = {
+      1: (12, 0),  # 13:00 España
+      2: (14, 0),  # 15:00 España
+      3: (16, 0),  # 17:00 España
+      4: (18, 0),  # 19:00 España
+      5: (19, 30),  # 20:30 España
+      6: (21, 0),  # 22:00 España
+  }
+  if ahora_utc.hour in mapa_nocturno:
+    h_pub, m_pub = mapa_nocturno[ahora_utc.hour]
+    return ahora_utc.replace(
+        hour=h_pub, minute=m_pub, second=0, microsecond=0
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
   mejores_slots_utc = [(12, 0), (14, 0), (16, 0), (18, 0), (19, 30), (21, 0)]
   for h_pub, m_pub in mejores_slots_utc:
     candidata = ahora_utc.replace(
@@ -39,32 +58,43 @@ def obtener_tendencia():
   if TEMA_CUSTOM:
     return TEMA_CUSTOM
   url = H + "trends.google" + ".es/trending/rss?geo=ES"
+  headers = {"User-Agent": "Mozilla/5.0"}
   try:
-    resp = requests.get(url, timeout=15)
+    resp = requests.get(url, headers=headers, timeout=15)
     root = ET.fromstring(resp.content)
-    temas = [item.find("title").text for item in root.findall(".//item")[:8]]
-    return ", ".join(temas)
+    temas = [item.find("title").text for item in root.findall(".//item")[:10]]
+    if temas:
+      seleccion = random.sample(temas, min(4, len(temas)))
+      return ", ".join(seleccion)
   except Exception:
-    return (
-        "psicología oscura, secretos históricos, datos del universo que asustan"
-    )
+    pass
+
+  temas_respaldo = [
+      "psicología oscura y manipulación cotidiana",
+      "misterios históricos sin resolver",
+      "datos del universo que desafían la lógica",
+      "curiosidades sobre el cerebro humano",
+      "lugares prohibidos del planeta",
+      "inventos que cambiaron el mundo por accidente",
+  ]
+  return random.choice(temas_respaldo)
 
 
 def generar_guion(tendencias):
-  print("1. Generando guion con IA...", flush=True)
+  print(f"1. Generando guion con IA sobre: {tendencias}...", flush=True)
   if DURACION == "2_MIN":
     longitud = (
-        "un guion ultra-viral de unas 240 palabras (unos 90 segundos) dividido"
-        " en 12 escenas cortas"
+        "un guion viral de unas 220 palabras (unos 85 segundos) dividido en 12"
+        " escenas cortas"
     )
   elif DURACION == "3_MIN":
     longitud = (
-        "un guion viral completo de unas 400 palabras (casi 3 minutos) dividido"
+        "un guion viral completo de unas 380 palabras (casi 3 minutos) dividido"
         " en 16 escenas dinámicas"
     )
   else:
     longitud = (
-        "un documental magnético de unas 1500 palabras (más de 10 minutos)"
+        "un documental magnético de unas 1400 palabras (unos 10 minutos)"
         " dividido en 25 escenas"
     )
 
@@ -72,28 +102,28 @@ def generar_guion(tendencias):
       f"Escribe sobre este tema exacto: {tendencias}."
       if TEMA_CUSTOM
       else (
-          f"Tendencias hoy en España: {tendencias}. Elige un tema distinto y"
-          " con altísimo potencial viral."
+          f"Inspiración de actualidad: {tendencias}. Elige UN solo tema"
+          " concreto y fascinante con alto potencial viral."
       )
   )
 
   prompt = f"""
-    Eres un guionista experto en vídeos virales de millones de visitas en YouTube y TikTok en español.
+    Eres un guionista experto en vídeos virales de YouTube y TikTok en español de España.
     {instruccion_tema}
     REGLAS OBLIGATORIAS:
-    - Escena 1: Gancho brutal en 3 segundos (prohibido saludar).
-    - Cada escena debe ser UNA sola frase clara y cerrada con punto final.
+    - Escena 1: Gancho impactante en 3 segundos (prohibido saludar).
+    - Cada escena debe ser UNA sola frase natural, directa y cerrada con punto final.
     - Para cada escena dame DOS versiones de la misma frase:
-      1) "texto_pantalla": escrita normal y elegante (con cifras y siglas reales como "AP-9", "150", "IA").
-      2) "texto_voz": exactamente la misma frase pero con siglas y números escritos con letras tal como se pronuncian en español (ej. "a pe nueve", "ciento cincuenta", "inteligencia artificial").
-    - Última escena: Giro final o pregunta para provocar comentarios.
+      1) "texto_pantalla": escrita normal (con cifras y siglas reales como "AP-9", "150", "IA").
+      2) "texto_voz": exactamente la misma frase con siglas y números escritos con letras tal como se pronuncian (ej. "a pe nueve", "ciento cincuenta", "inteligencia artificial").
+    - Última escena: Giro final o pregunta directa para generar comentarios.
     Escribe {longitud}.
-    Devuelve SOLO un JSON válido con esta estructura exacta, sin texto extra:
+    Devuelve SOLO un objeto JSON válido, sin bloques markdown ni texto extra:
     {{
-      "titulo": "Título irresistible con curiosidad",
-      "descripcion": "Descripción corta con hashtags #shorts #curiosidades #viral",
+      "titulo": "Pon aquí un título real, llamativo y corto (máximo 65 caracteres)",
+      "descripcion": "Descripción breve del vídeo con hashtags #shorts #curiosidades #sabiasque",
       "escenas": [
-        {{"texto_pantalla": "La autopista AP-9 esconde un secreto.", "texto_voz": "La autopista a pe nueve esconde un secreto.", "busqueda_ingles": "highway night mystery"}}
+        {{"texto_pantalla": "Ejemplo de frase en pantalla.", "texto_voz": "Ejemplo de frase en voz.", "busqueda_ingles": "mystery night city"}}
       ]
     }}
     """
@@ -102,12 +132,11 @@ def generar_guion(tendencias):
       "Content-Type": "application/json",
   }
   modelos_gratis = [
-      "openrouter/free",
-      "google/gemma-3-27b-it:free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "qwen/qwen-2.5-72b-instruct:free",
-      "mistralai/mistral-small-3.1-24b-instruct:free",
+      "google/gemma-3-27b-it:free",
       "deepseek/deepseek-chat-v3-0324:free",
+      "mistralai/mistral-small-3.1-24b-instruct:free",
       "openrouter/free",
   ]
   api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
@@ -116,6 +145,7 @@ def generar_guion(tendencias):
     try:
       data = {
           "model": modelo,
+          "temperature": 0.85,
           "messages": [{"role": "user", "content": prompt}],
       }
       r = requests.post(api_url, headers=headers, json=data, timeout=90)
@@ -126,8 +156,24 @@ def generar_guion(tendencias):
         inicio = contenido.find("{")
         fin = contenido.rfind("}") + 1
         if inicio != -1 and fin > inicio:
-          print(f"Guion listo usando {modelo}", flush=True)
-          return json.loads(contenido[inicio:fin])
+          guion = json.loads(contenido[inicio:fin])
+          titulo = str(guion.get("titulo", "")).strip()
+          escenas = guion.get("escenas", [])
+          if (
+              len(titulo) > 8
+              and titulo.lower() not in ["titulo", "título", "sin titulo"]
+              and len(escenas) >= 5
+          ):
+            print(
+                f"Guion listo usando {modelo} | Titulo: {titulo}", flush=True
+            )
+            return guion
+          else:
+            print(
+                f"Modelo {modelo} devolvio titulo/guion invalido ('{titulo}'),"
+                " reintentando...",
+                flush=True,
+            )
       else:
         print(f"Modelo {modelo} ocupado, probando siguiente...", flush=True)
         time.sleep(2)
@@ -135,7 +181,7 @@ def generar_guion(tendencias):
       print(f"Reintentando tras fallo en {modelo}: {e}", flush=True)
       time.sleep(2)
 
-  raise RuntimeError("Ningún modelo gratuito respondió a tiempo.")
+  raise RuntimeError("Ningún modelo gratuito respondió con un guion válido.")
 
 
 def limpiar_para_voz(texto):
@@ -143,7 +189,7 @@ def limpiar_para_voz(texto):
   texto = re.sub(
       r"\b([A-ZÁÉÍÓÚÑ]{2,5})\b", lambda m: " ".join(m.group(1)), texto
   )
-  return texto
+  return texto.strip()
 
 
 def obtener_duracion(archivo):
@@ -166,91 +212,96 @@ def obtener_duracion(archivo):
 
 
 async def generar_narracion_completa(escenas, audio_total, srt_total):
-  print("2. Grabando narracion natural con anclaje real...", flush=True)
-  frases_voz = [
-      limpiar_para_voz(e.get("texto_voz") or e.get("texto", ""))
-      for e in escenas
-  ]
-  frases_pantalla = [
-      (e.get("texto_pantalla") or e.get("texto", "")).strip() for e in escenas
-  ]
-  texto_completo_voz = " ".join(frases_voz)
-
-  communicate = edge_tts.Communicate(texto_completo_voz, VOZ, rate="+6%")
-  marcas = []
-  with open(audio_total, "wb") as f:
-    async for chunk in communicate.stream():
-      if chunk["type"] == "audio":
-        f.write(chunk["data"])
-      elif chunk["type"] == "SentenceBoundary":
-        marcas.append(chunk)
-
-  dur_total = obtener_duracion(audio_total)
-  if dur_total < 10:
-    raise RuntimeError("Error: el audio completo quedo demasiado corto.")
+  print("2. Grabando voz natural escena por escena (cero desfase)...", flush=True)
 
   def fmt_tiempo(seg):
     h, m, s = int(seg // 3600), int((seg % 3600) // 60), int(seg % 60)
-    ms = int((seg - int(seg)) * 1000)
+    ms = int(round((seg - int(seg)) * 1000))
+    if ms == 1000:
+      s += 1
+      ms = 0
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
+  archivos_audio = []
+  duraciones_escenas = []
   idx_srt = 1
-  with open(srt_total, "w", encoding="utf-8") as f:
-    if len(marcas) == len(frases_pantalla):
-      for m, f_pant in zip(marcas, frases_pantalla):
-        t_ini = m["offset"] / 10_000_000
-        d_m = m["duration"] / 10_000_000
-        palabras = f_pant.split()
-        bloques = [
-            " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
-        ] or [f_pant]
-        paso = d_m / len(bloques)
-        for j, b in enumerate(bloques):
-          ini_b = t_ini + j * paso
-          fin_b = min(t_ini + (j + 1) * paso, dur_total)
-          f.write(
-              f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
-              f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
-          )
-          idx_srt += 1
-      duraciones_escenas = [
-          max(1.5, m["duration"] / 10_000_000) for m in marcas
-      ]
-      factor = dur_total / sum(duraciones_escenas)
-      duraciones_escenas = [d * factor for d in duraciones_escenas]
-    else:
-      t_cursor = 0.0
-      pesos_escena = [len(fv) + 5 for fv in frases_voz]
-      suma_escenas = sum(pesos_escena) or 1
-      duraciones_escenas = [(p / suma_escenas) * dur_total for p in pesos_escena]
-      for f_pant, dur_esc in zip(frases_pantalla, duraciones_escenas):
-        palabras = f_pant.split()
-        bloques = [
-            " ".join(palabras[i : i + 2]) for i in range(0, len(palabras), 2)
-        ] or [f_pant]
-        paso = dur_esc / len(bloques)
-        for j, b in enumerate(bloques):
-          ini_b = t_cursor + j * paso
-          fin_b = min(t_cursor + (j + 1) * paso, dur_total)
-          f.write(
-              f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
-              f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
-          )
-          idx_srt += 1
-        t_cursor += dur_esc
+  t_cursor = 0.0
+
+  with open(srt_total, "w", encoding="utf-8") as f_srt:
+    for i, escena in enumerate(escenas):
+      f_voz = limpiar_para_voz(
+          escena.get("texto_voz") or escena.get("texto", "")
+      )
+      f_pant = (
+          escena.get("texto_pantalla") or escena.get("texto", "")
+      ).strip()
+      mp3_escena = f"voz_esc_{i}.mp3"
+
+      communicate = edge_tts.Communicate(f_voz, VOZ, rate="+0%", pitch="-2Hz")
+      await communicate.save(mp3_escena)
+
+      dur_esc = obtener_duracion(mp3_escena)
+      if dur_esc <= 0.1:
+        raise RuntimeError(f"Fallo al generar audio en escena {i+1}")
+
+      archivos_audio.append(mp3_escena)
+      duraciones_escenas.append(dur_esc)
+
+      palabras = f_pant.split()
+      bloques = [
+          " ".join(palabras[j : j + 2]) for j in range(0, len(palabras), 2)
+      ] or [f_pant]
+      paso = dur_esc / len(bloques)
+
+      for j, b in enumerate(bloques):
+        ini_b = t_cursor + j * paso
+        fin_b = t_cursor + (j + 1) * paso
+        f_srt.write(
+            f"{idx_srt}\n{fmt_tiempo(ini_b)} -->"
+            f" {fmt_tiempo(fin_b)}\n{b.upper()}\n\n"
+        )
+        idx_srt += 1
+
+      t_cursor += dur_esc
+
+  with open("lista_audios.txt", "w", encoding="utf-8") as f_list:
+    for a in archivos_audio:
+      f_list.write(f"file '{a}'\n")
+
+  subprocess.run(
+      [
+          "ffmpeg",
+          "-y",
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          "lista_audios.txt",
+          "-c",
+          "copy",
+          audio_total,
+      ],
+      check=True,
+      timeout=30,
+  )
 
   return duraciones_escenas
 
 
-def descargar_clip_pixabay(query, archivo, ancho, alto):
+def descargar_clip_pixabay(query, archivo, ancho, alto, usados):
   key = os.environ["PIXABAY_API_KEY"]
-  for q_try in [query, "abstract", "nature"]:
+  for q_try in [query, "abstract dark", "nature cinematic"]:
     q = urllib.parse.quote(q_try)
-    url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=3"
+    url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=8"
     try:
       r = requests.get(url, timeout=15).json()
-      if r.get("hits"):
-        videos = r["hits"][0]["videos"]
+      hits = r.get("hits", [])
+      if hits:
+        disponibles = [h for h in hits if h["id"] not in usados] or hits
+        elegido = random.choice(disponibles)
+        usados.add(elegido["id"])
+        videos = elegido["videos"]
         link = videos.get("medium", {}).get("url") or videos.get(
             "small", {}
         ).get("url")
@@ -359,13 +410,16 @@ async def main():
   )
 
   segmentos = []
+  usados = set()
   ancho, alto = ("1080", "1920") if FORMATO == "9:16" else ("1920", "1080")
   total = len(escenas)
 
   for i, (escena, dur) in enumerate(zip(escenas, duraciones)):
-    print(f"3. Preparando clip {i+1}/{total}...", flush=True)
+    print(f"3. Preparando clip {i+1}/{total} ({dur:.2f}s)...", flush=True)
     clip_f, seg_f = f"v_{i}.mp4", f"s_{i}.mp4"
-    descargar_clip_pixabay(escena["busqueda_ingles"], clip_f, ancho, alto)
+    descargar_clip_pixabay(
+        escena.get("busqueda_ingles", "abstract"), clip_f, ancho, alto, usados
+    )
     filtro = (
         f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,"
         f"crop={ancho}:{alto},fps=30"
@@ -378,7 +432,7 @@ async def main():
         "-i",
         clip_f,
         "-t",
-        f"{dur:.2f}",
+        f"{dur:.3f}",
         "-vf",
         filtro,
         "-an",
