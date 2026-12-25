@@ -2,13 +2,15 @@ name: Fabrica de Videos
 
 on:
   schedule:
-    # 6 ejecuciones nocturnas (01:00 a 06:00 UTC = 02:00 a 07:00 en España)
+    # 6 Shorts diarios (01:00 a 06:00 UTC = 02:00 a 07:00 en España)
     - cron: '0 1 * * *'
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
     - cron: '0 4 * * *'
     - cron: '0 5 * * *'
     - cron: '0 6 * * *'
+    # 1 Video largo de +10 min cada 3 dias (00:00 UTC = 01:00 en España)
+    - cron: '0 0 */3 * *'
   workflow_dispatch:
     inputs:
       formato:
@@ -37,7 +39,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +61,7 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          INPUT_FORMATO: ${{ inputs.formato || '9:16' }}
-          INPUT_DURACION: ${{ inputs.duracion || '2_MIN' }}
+          INPUT_FORMATO: ${{ github.event.schedule == '0 0 */3 * *' && '16:9' || inputs.formato || '9:16' }}
+          INPUT_DURACION: ${{ github.event.schedule == '0 0 */3 * *' && '10_MIN' || inputs.duracion || '2_MIN' }}
           INPUT_TEMA: ${{ inputs.tema || '' }}
         run: python main.py
