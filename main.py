@@ -92,19 +92,19 @@ def generar_guion(tendencias):
         "un guion viral de unas 220 palabras (unos 85 segundos) dividido en 12"
         " escenas cortas"
     )
-    min_escenas = 8
+    min_escenas = 7
   elif DURACION == "3_MIN":
     longitud = (
         "un guion viral completo de unas 380 palabras (casi 3 minutos) dividido"
         " en 16 escenas dinámicas"
     )
-    min_escenas = 12
+    min_escenas = 10
   else:
     longitud = (
         "un documental profundo y magnético de al menos 1650 palabras (entre"
         " 10 y 12 minutos de narración) dividido en 35 escenas detalladas"
     )
-    min_escenas = 22
+    min_escenas = 18
 
   tag_formato = (
       "#shorts #curiosidades #sabiasque"
@@ -141,62 +141,88 @@ def generar_guion(tendencias):
       ]
     }}
     """
+  api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+  if not api_key:
+    raise RuntimeError(
+        "Falta el secreto OPENROUTER_API_KEY en GitHub Actions."
+    )
+
   headers = {
-      "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}",
+      "Authorization": f"Bearer {api_key}",
       "Content-Type": "application/json",
+      "HTTP-Referer": "https://github.com",
+      "X-Title": "Fabrica de Videos",
   }
   modelos_gratis = [
-      "meta-llama/llama-3.3-70b-instruct:free",
-      "qwen/qwen-2.5-72b-instruct:free",
-      "google/gemma-3-27b-it:free",
-      "deepseek/deepseek-chat-v3-0324:free",
-      "mistralai/mistral-small-3.1-24b-instruct:free",
       "openrouter/free",
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "google/gemma-3-27b-it:free",
+      "mistralai/mistral-small-3.1-24b-instruct:free",
+      "qwen/qwen3-32b:free",
+      "deepseek/deepseek-r1-0528:free",
   ]
   api_url = H + "openrouter" + ".ai/api/v1/chat/completions"
 
   for modelo in modelos_gratis:
-    try:
-      data = {
-          "model": modelo,
-          "temperature": 0.85,
-          "messages": [{"role": "user", "content": prompt}],
-      }
-      r = requests.post(api_url, headers=headers, json=data, timeout=120)
-      resp_json = r.json()
-      if "choices" in resp_json and resp_json["choices"]:
-        msg = resp_json["choices"][0].get("message", {})
-        contenido = msg.get("content") or ""
-        inicio = contenido.find("{")
-        fin = contenido.rfind("}") + 1
-        if inicio != -1 and fin > inicio:
-          guion = json.loads(contenido[inicio:fin], strict=False)
-          titulo = str(guion.get("titulo", "")).strip()
-          escenas = guion.get("escenas", [])
-          if (
-              len(titulo) > 8
-              and titulo.lower() not in ["titulo", "título", "sin titulo"]
-              and len(escenas) >= min_escenas
-          ):
-            print(
-                f"Guion listo usando {modelo} ({len(escenas)} escenas) |"
-                f" Titulo: {titulo}",
-                flush=True,
-            )
-            return guion
-          else:
-            print(
-                f"Modelo {modelo} devolvio guion insuficiente"
-                f" ({len(escenas)}/{min_escenas} escenas o titulo '{titulo}'),"
-                " reintentando...",
-                flush=True,
-            )
-      else:
-        print(f"Modelo {modelo} ocupado, probando siguiente...", flush=True)
+    for intento in range(2):
+      try:
+        data = {
+            "model": modelo,
+            "temperature": 0.8,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        r = requests.post(api_url, headers=headers, json=data, timeout=50)
+        resp_json = r.json()
+
+        if "error" in resp_json:
+          err_msg = (
+              resp_json["error"].get("message", resp_json["error"])
+              if isinstance(resp_json["error"], dict)
+              else resp_json["error"]
+          )
+          print(f"API error en {modelo}: {err_msg}", flush=True)
+          if r.status_code in (400, 401, 402, 404):
+            break
+          time.sleep(3)
+          continue
+
+        if "choices" in resp_json and resp_json["choices"]:
+          msg = resp_json["choices"][0].get("message", {})
+          contenido = (msg.get("content") or "").strip()
+          contenido = re.sub(
+              r"<think>.*?</think>", "", contenido, flags=re.DOTALL
+          ).strip()
+          contenido = re.sub(r"^```(?:json)?\s*|\s*```$", "", contenido)
+          inicio = contenido.find("{")
+          fin = contenido.rfind("}") + 1
+          if inicio != -1 and fin > inicio:
+            guion = json.loads(contenido[inicio:fin], strict=False)
+            titulo = str(guion.get("titulo", "")).strip()
+            escenas = guion.get("escenas", [])
+            if (
+                len(titulo) > 8
+                and titulo.lower() not in ["titulo", "título", "sin titulo"]
+                and len(escenas) >= min_escenas
+            ):
+              print(
+                  f"Guion listo usando {modelo} ({len(escenas)} escenas) |"
+                  f" Titulo: {titulo}",
+                  flush=True,
+              )
+              return guion
+            else:
+              print(
+                  f"Modelo {modelo} devolvio guion insuficiente"
+                  f" ({len(escenas)}/{min_escenas} escenas o titulo"
+                  f" '{titulo}'), reintentando...",
+                  flush=True,
+              )
+      except Exception as e:
+        print(
+            f"Reintentando tras fallo en {modelo} (intento {intento+1}): {e}",
+            flush=True,
+        )
         time.sleep(2)
-    except Exception as e:
-      print(f"Reintentando tras fallo en {modelo}: {e}", flush=True)
-      time.sleep(2)
 
   raise RuntimeError("Ningún modelo gratuito respondió con un guion válido.")
 
