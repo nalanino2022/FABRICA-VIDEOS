@@ -2,14 +2,11 @@ name: Fabrica de Videos
 
 on:
   schedule:
-    # 6 Shorts diarios (01:00 a 06:00 UTC = 02:00 a 07:00 en España)
+    # 3 Shorts diarios (01:00 a 03:00 UTC -> programados a las 09:00, 16:00 y 23:00 España)
     - cron: '0 1 * * *'
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
-    - cron: '0 4 * * *'
-    - cron: '0 5 * * *'
-    - cron: '0 6 * * *'
-    # 1 Video largo de +10 min cada 3 dias (00:00 UTC = 01:00 en España)
+    # 1 Video largo de +10 min cada 3 dias (00:00 UTC -> programado a las 18:00 España)
     - cron: '0 0 */3 * *'
   workflow_dispatch:
     inputs:
