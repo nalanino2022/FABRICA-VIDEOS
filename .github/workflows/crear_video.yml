@@ -2,11 +2,11 @@ name: Fabrica de Videos
 
 on:
   schedule:
-    # 3 Shorts diarios (01:00 a 03:00 UTC -> programados a las 09:00, 16:00 y 23:00 España)
+    # 3 Shorts diarios (01:00 a 03:00 UTC -> 09:00, 16:00 y 23:00 en España si INPUT_REVISAR=0)
     - cron: '0 1 * * *'
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
-    # 1 Video largo de +10 min cada 3 dias (00:00 UTC -> programado a las 18:00 España)
+    # 1 Video largo de +10 min cada 3 dias (00:00 UTC -> 18:00 en España si INPUT_REVISAR=0)
     - cron: '0 0 */3 * *'
   workflow_dispatch:
     inputs:
@@ -32,6 +32,14 @@ on:
         required: false
         default: ''
         type: string
+      revisar:
+        description: 'Subir en privado sin programar (1 = si, 0 = programar)'
+        required: true
+        default: '1'
+        type: choice
+        options:
+          - '1'
+          - '0'
 
 jobs:
   build:
@@ -61,4 +69,5 @@ jobs:
           INPUT_FORMATO: ${{ github.event.schedule == '0 0 */3 * *' && '16:9' || inputs.formato || '9:16' }}
           INPUT_DURACION: ${{ github.event.schedule == '0 0 */3 * *' && '10_MIN' || inputs.duracion || '2_MIN' }}
           INPUT_TEMA: ${{ inputs.tema || '' }}
+          INPUT_REVISAR: ${{ inputs.revisar || '1' }}
         run: python main.py
