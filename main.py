@@ -229,9 +229,11 @@ def generar_guion(tendencias, contexto_canal=""):
     - Escena 1: Gancho impactante en 2 segundos que frene el scroll al instante (prohibido saludar o hacer introducciones lentas).
     - Ritmo: Cada escena debe aportar un dato nuevo, giro o tensión cada 4-5 segundos para que nadie abandone el vídeo.
     - Cada escena debe ser UNA sola frase natural, directa y cerrada con punto final.
-    - Para cada escena dame DOS versiones de la misma frase:
+    - Para cada escena dame:
       1) "texto_pantalla": escrita normal (con cifras y siglas reales como "AP-9", "150", "IA").
       2) "texto_voz": exactamente la misma frase con siglas y números escritos con letras tal como se pronuncian (ej. "a pe nueve", "ciento cincuenta", "inteligencia artificial").
+      3) "busqueda_ingles": SOLO 1 o 2 palabras en inglés de un objeto, lugar o acción FÍSICA y VISIBLE que represente exactamente lo que dice esa frase (ej. si habla de dinero -> "money cash"; si habla del cerebro -> "brain scan"; si habla de miedo -> "scared person"; prohibido conceptos abstractos).
+      4) "busqueda_backup": 1 palabra en inglés aún más general sobre esa misma escena por si falla la primera (ej. "finance", "medical", "night").
     - Última escena: Giro final inesperado o pregunta directa que invite a comentar y suscribirse para ver más vídeos así.
     Escribe {longitud}.
     Devuelve SOLO un objeto JSON válido, sin bloques markdown ni texto extra:
@@ -239,7 +241,7 @@ def generar_guion(tendencias, contexto_canal=""):
       "titulo": "Pon aquí un título real, llamativo y corto (máximo 65 caracteres)",
       "descripcion": "Descripción breve del vídeo con hashtags {tag_formato}",
       "escenas": [
-        {{"texto_pantalla": "Ejemplo de frase en pantalla.", "texto_voz": "Ejemplo de frase en voz.", "busqueda_ingles": "mystery night city"}}
+        {{"texto_pantalla": "Ejemplo de frase en pantalla.", "texto_voz": "Ejemplo de frase en voz.", "busqueda_ingles": "clock ticking", "busqueda_backup": "time"}}
       ]
     }}
     """
@@ -434,29 +436,45 @@ async def generar_narracion_completa(escenas, audio_total, srt_total):
     return duraciones_escenas
 
 
-def descargar_clip_pixabay(query, archivo, ancho, alto, usados):
+def descargar_clip_pixabay(query, backup, archivo, ancho, alto, usados):
     key = os.environ["PIXABAY_API_KEY"]
-    for q_try in [query, "abstract dark", "nature cinematic"]:
+    orientacion = "vertical" if int(alto) > int(ancho) else "horizontal"
+    palabra_principal = query.split()[0] if query and query.split() else ""
+
+    intentos = []
+    for q_cand in [query, palabra_principal, backup, "abstract dark", "nature cinematic"]:
+        q_limpia = (q_cand or "").strip()
+        if q_limpia and q_limpia not in intentos:
+            intentos.append(q_limpia)
+
+    for q_try in intentos:
         q = urllib.parse.quote(q_try)
-        url = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=8"
+        url = (
+            f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}"
+            f"&orientation={orientacion}&per_page=10"
+        )
         try:
             r = requests.get(url, timeout=15).json()
             hits = r.get("hits", [])
+            if not hits:
+                url_any = f"{H}pixabay" + f".com/api/videos/?key={key}&q={q}&per_page=10"
+                hits = requests.get(url_any, timeout=15).json().get("hits", [])
+
             if hits:
                 disponibles = [h for h in hits if h["id"] not in usados] or hits
-                elegido = random.choice(disponibles)
+                elegido = random.choice(disponibles[:4])
                 usados.add(elegido["id"])
                 videos = elegido["videos"]
-                link = videos.get("medium", {}).get("url") or videos.get(
-                    "small", {}
-                ).get("url")
+                link = videos.get("medium", {}).get("url") or videos.get("small", {}).get("url")
                 if link:
                     with open(archivo, "wb") as f:
                         f.write(requests.get(link, timeout=30).content)
                     if os.path.exists(archivo) and obtener_duracion(archivo) > 1.0:
+                        print(f"      [Clip encontrado para '{q_try}']", flush=True)
                         return True
         except Exception:
             pass
+
     subprocess.run(
         [
             "ffmpeg",
@@ -556,7 +574,12 @@ async def main():
         print(f"3. Preparando clip {i+1}/{total} ({dur:.2f}s)...", flush=True)
         clip_f, seg_f = f"v_{i}.mp4", f"s_{i}.mp4"
         descargar_clip_pixabay(
-            escena.get("busqueda_ingles", "abstract"), clip_f, ancho, alto, usados
+            escena.get("busqueda_ingles", "abstract"),
+            escena.get("busqueda_backup", "dark"),
+            clip_f,
+            ancho,
+            alto,
+            usados,
         )
         filtro = (
             f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,"
