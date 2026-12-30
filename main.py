@@ -31,7 +31,6 @@ VERTICAL = FORMATO == "9:16"
 ANCHO, ALTO = (1080, 1920) if VERTICAL else (1920, 1080)
 FPS = 30
 VOZ = "es-ES-XimenaNeural"
-PAUSA = 0.12
 
 PERFILES = {
     "2_MIN": (135, 10, 8, 95) if VERTICAL else (220, 12, 9, 160),
@@ -46,10 +45,8 @@ SIGLAS = {
 
 sesion = requests.Session()
 
-
 def log(mensaje):
     print(mensaje, flush=True)
-
 
 def ejecutar(cmd, timeout=600):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout)
@@ -57,10 +54,8 @@ def ejecutar(cmd, timeout=600):
         raise RuntimeError(f"Falló {cmd[0]}:\n{r.stderr[-2000:]}")
     return r.stdout
 
-
 def ffmpeg(*args, timeout=600):
     ejecutar(["ffmpeg", "-y", "-v", "error", *args], timeout)
-
 
 def duracion(archivo, flujo=None):
     cmd = ["ffprobe", "-v", "error"]
@@ -74,17 +69,15 @@ def duracion(archivo, flujo=None):
     except (ValueError, RuntimeError):
         return 0.0
 
-
 def cliente_youtube():
     creds = Credentials(
         None,
         refresh_token=os.environ["YT_REFRESH_TOKEN"],
-        token_uri="https://googleapis.com" + "/token",
+        token_uri="https://googleapis.com",
         client_id=os.environ["YT_CLIENT_ID"],
         client_secret=os.environ["YT_CLIENT_SECRET"],
     )
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
-
 
 def analizar_canal(youtube):
     log("0. Analizando el canal...")
@@ -128,7 +121,6 @@ def analizar_canal(youtube):
     texto += "TEMAS YA USADOS (no los repitas):\n- " + "\n- ".join(titulos) + "\n"
     return texto
 
-
 def hora_publicacion(ahora=None, hora=HORA):
     local = (ahora or datetime.now(timezone.utc)).astimezone(MADRID)
     candidatas = []
@@ -139,7 +131,6 @@ def hora_publicacion(ahora=None, hora=HORA):
             if c > local + timedelta(minutes=30):
                 candidatas.append(c)
     return min(candidatas).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
 
 def subir_youtube(youtube, archivo, guion):
     estado = {"privacyStatus": "private", "selfDeclaredMadeForKids": False}
@@ -195,7 +186,6 @@ def tendencias():
         "lugares prohibidos del planeta", "inventos surgidos por accidente",
     ])
 
-
 def crear_prompt(tema, contexto):
     palabras, escenas, _, _ = PERFILES[DURACION]
     etiquetas = "#shorts #curiosidades #sabiasque" if VERTICAL else "#documental #curiosidades #historia"
@@ -203,25 +193,26 @@ def crear_prompt(tema, contexto):
         f"Escribe sobre este tema exacto: {tema}." if TEMA else
         f"Inspiración de actualidad: {tema}.\nElige UN tema nuevo que encaje con los vídeos que mejor funcionan."
     )
-    return f"""Eres guionista de vídeos virales de YouTube en español de España.
+    return f"""Eres un creador de contenido español contando una historia fascinante a un amigo en YouTube.
 {encargo}
 {contexto}
-Escribe unas {palabras} palabras en unas {escenas} escenas.
+Escribe unas {palabras} palabras repartidas en unas {escenas} escenas.
 
-REGLAS:
-- Solo datos reales y comprobables. No inventes cifras, citas ni sucesos. Si una tendencia trata de una persona concreta, una tragedia o política, elige otra.
-- La primera escena es un gancho de menos de 10 palabras, sin saludos.
-- Cada escena es UNA frase corta que aporta un dato, giro o tensión nueva.
-- La última escena cierra con un giro o una pregunta que invite a comentar.
+REGLAS DE ESTILO HUMANO:
+- Prohibido usar clichés de IA: nada de "¿Sabías que...?", "En conclusión", "Adentrémonos", "Un dato fascinante" ni listas frías tipo enciclopedia.
+- Hila cada escena con la anterior usando conectores naturales ("Y aquí es donde la cosa se tuerce...", "Lo curioso es que...", "Pero nadie esperaba que...").
+- Aporta contexto, ironía suave o reflexión personal sobre por qué importa lo que cuentas.
+- Solo datos reales y comprobables. Si una tendencia trata de una persona concreta, tragedia o política, elige otro tema.
+- La primera escena es un gancho directo de menos de 10 palabras que genere intriga inmediata, sin saludos.
+- La última escena cierra con una reflexión o dilema abierto que invite a debatir en comentarios.
 - "texto_pantalla": la frase normal, con cifras y siglas.
 - "texto_voz": la misma frase con cifras y siglas escritas como se pronuncian.
 - "busqueda_ingles": 1 o 2 palabras en inglés de algo físico y visible de esa frase.
 - "busqueda_backup": 1 palabra en inglés más general.
 
 Devuelve SOLO JSON válido:
-{{"titulo": "máximo 65 caracteres", "descripcion": "breve, con {etiquetas}",
+{{"titulo": "máximo 65 caracteres, natural y con gancho", "descripcion": "breve, con {etiquetas}",
 "escenas": [{{"texto_pantalla": "", "texto_voz": "", "busqueda_ingles": "", "busqueda_backup": ""}}]}}"""
-
 
 def validar_guion(texto):
     texto = re.sub(r"<think>.*?</think>", "", texto or "", flags=re.DOTALL)
@@ -250,7 +241,6 @@ def validar_guion(texto):
         raise ValueError(f"corto: {len(escenas)}/{min_escenas} escenas, {total}/{min_palabras} palabras")
     return {"titulo": titulo, "descripcion": str(g.get("descripcion") or titulo), "escenas": escenas}
 
-
 def modelos_gratis():
     modelos = ["openrouter/free"]
     try:
@@ -273,7 +263,6 @@ def modelos_gratis():
     except (requests.RequestException, KeyError, ValueError) as e:
         log(f"   Aviso: no se pudo listar modelos ({e})")
     return modelos
-
 
 def generar_guion(tema, contexto):
     log(f"1. Guion ({FORMATO} | {DURACION}) sobre: {tema}")
@@ -314,11 +303,12 @@ def limpiar_para_voz(texto):
     texto = re.sub(r"\b([A-Z]{1,4})-?(\d+)\b", r"\1 \2", texto)
     return re.sub(r"\b[A-Z]{2,5}\b", lambda m: SIGLAS.get(m[0], m[0]), texto).strip()
 
-
 async def sintetizar(texto, destino):
+    vel = f"+{random.randint(2, 6)}%"
+    tono = f"{random.randint(-3, 0)}Hz"
     for intento in range(4):
         try:
-            opciones = {"rate": "+4%", "pitch": "-2Hz"}
+            opciones = {"rate": vel, "pitch": tono}
             try:
                 com = edge_tts.Communicate(texto, VOZ, boundary="WordBoundary", **opciones)
             except TypeError:
@@ -338,7 +328,6 @@ async def sintetizar(texto, destino):
         await asyncio.sleep(2 ** intento)
     raise RuntimeError(f"No se pudo grabar: {texto}")
 
-
 def tiempos_palabras(palabras, marcas, dur):
     if len(palabras) == len(marcas):
         return marcas
@@ -351,7 +340,6 @@ def tiempos_palabras(palabras, marcas, dur):
         salida.append((t, t + paso))
         t += paso
     return salida
-
 
 def bloques_subtitulos(texto, marcas, dur, desplazamiento):
     palabras = texto.split()
@@ -370,13 +358,25 @@ def bloques_subtitulos(texto, marcas, dur, desplazamiento):
         bloques[-1][1] = desplazamiento + dur
     return bloques
 
+def formatear_texto_ass(texto):
+    limpio = re.sub(r"[{}]", "", texto).upper()
+    palabras = limpio.split()
+    salida = []
+    for p in palabras:
+        # Destaca en blanco cifras o palabras largas clave para evitar bloques planos
+        if any(c.isdigit() for c in p) or (len(p) >= 7 and random.random() < 0.45):
+            salida.append(f"{{\\c&H00FFFFFF&}}{p}{{\\c&H0000FFFF&}}")
+        else:
+            salida.append(p)
+    return " ".join(salida)
 
 def escribir_ass(bloques, destino):
     def t(seg):
         cs = int(round(seg * 100))
         return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
-    tam, margen = (100, 560) if VERTICAL else (78, 90)
+    tam = random.randint(96, 104) if VERTICAL else random.randint(75, 82)
+    margen = random.randint(540, 580) if VERTICAL else random.randint(85, 105)
     cabecera = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {ANCHO}
@@ -390,20 +390,21 @@ Style: S,DejaVu Sans,{tam},&H0000FFFF,&H00000000,&H80000000,-1,1,7,2,2,80,80,{ma
 Format: Layer, Start, End, Style, Text
 """
     lineas = [
-        f"Dialogue: 0,{t(a)},{t(b)},S,{{\\fscx85\\fscy85\\t(0,90,\\fscx100\\fscy100)}}"
-        f"{re.sub(r'[{}]', '', texto).upper()}"
+        f"Dialogue: 0,{t(a)},{t(b)},S,{{\\fscx88\\fscy88\\t(0,85,\\fscx100\\fscy100)}}"
+        f"{formatear_texto_ass(texto)}"
         for a, b, texto in bloques
     ]
     Path(destino).write_text(cabecera + "\n".join(lineas) + "\n", encoding="utf-8")
-
 
 async def narrar(escenas, carpeta):
     log("2. Grabando la voz...")
     wavs, duraciones, bloques, cursor = [], [], [], 0.0
     for i, e in enumerate(escenas):
         mp3, wav = carpeta / f"voz_{i}.mp3", carpeta / f"voz_{i}.wav"
-        marcas = await sintetizar(limpiar_para_voz(e["texto_voz"]), mp3)
-        ffmpeg("-i", mp3, "-af", f"apad=pad_dur={PAUSA}", "-ar", 48000, "-ac", 2, wav)
+        texto_limpio = limpiar_para_voz(e["texto_voz"])
+        marcas = await sintetizar(texto_limpio, mp3)
+        pausa = random.uniform(0.32, 0.45) if texto_limpio.endswith(("?", "...", "!")) else random.uniform(0.10, 0.22)
+        ffmpeg("-i", mp3, "-af", f"apad=pad_dur={pausa:.2f}", "-ar", 48000, "-ac", 2, wav)
         dur = duracion(wav)
         if dur <= 0.2:
             raise RuntimeError(f"Audio vacío en la escena {i + 1}")
@@ -417,12 +418,14 @@ async def narrar(escenas, carpeta):
     ffmpeg("-f", "concat", "-safe", 0, "-i", lista, "-c", "copy", voz)
     escribir_ass(bloques, carpeta / "subs.ass")
     return voz, duraciones
+
+
 def descargar_clip(consultas, destino, usados):
     clave = os.environ["PIXABAY_API_KEY"]
     for q in dict.fromkeys(c.strip() for c in consultas if c and c.strip()):
         try:
             r = sesion.get(
-                "https://pixabay.com",
+                "https://pixabay.com" + "/api/videos/",
                 timeout=20,
                 params={"key": clave, "q": q[:100], "per_page": 30, "safesearch": "true"},
             )
@@ -448,6 +451,21 @@ def descargar_clip(consultas, destino, usados):
             log(f"      Pixabay falló con '{q}': {type(e).__name__}")
     return False
 
+def filtro_camara(cuadros):
+    # Alterna 4 movimientos distintos + etalonaje suave para evitar huella de plantilla
+    modo = random.choice(["zoom_in", "zoom_out", "pan_der", "pan_izq"])
+    if modo == "zoom_in":
+        zp = f"z='1+0.08*(on/{cuadros})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2'"
+    elif modo == "zoom_out":
+        zp = f"z='1.08-0.08*(on/{cuadros})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2'"
+    elif modo == "pan_der":
+        zp = f"z='1.06':x='(iw-iw/zoom)*(on/{cuadros})':y='ih/2-ih/zoom/2'"
+    else:
+        zp = f"z='1.06':x='(iw-iw/zoom)*(1-on/{cuadros})':y='ih/2-ih/zoom/2'"
+    return (
+        f"fps={FPS},scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,crop={ANCHO}:{ALTO},"
+        f"zoompan={zp}:d=1:s={ANCHO}x{ALTO}:fps={FPS},eq=contrast=1.04:saturation=1.08,vignette=PI/6,setsar=1"
+    )
 
 def preparar_clips(escenas, duraciones, carpeta):
     segmentos, usados, fallos, t, cuadros_hechos = [], set(), 0, 0.0, 0
@@ -466,12 +484,7 @@ def preparar_clips(escenas, duraciones, carpeta):
         else:
             fallos += 1
             entrada = ["-f", "lavfi", "-i", f"color=c=0x101828:s={ANCHO}x{ALTO}:r={FPS}"]
-        avance = f"on/{cuadros}" if i % 2 == 0 else f"(1-on/{cuadros})"
-        filtro = (
-            f"fps={FPS},scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,crop={ANCHO}:{ALTO},"
-            f"zoompan=z='1+0.08*{avance}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={ANCHO}x{ALTO}:fps={FPS},setsar=1"
-        )
-        ffmpeg(*entrada, "-frames:v", cuadros, "-vf", filtro, "-an", "-c:v", "libx264",
+        ffmpeg(*entrada, "-frames:v", cuadros, "-vf", filtro_camara(cuadros), "-an", "-c:v", "libx264",
                "-preset", "veryfast", "-crf", 18, "-pix_fmt", "yuv420p", seg)
         clip.unlink(missing_ok=True)
         segmentos.append(seg)
@@ -480,7 +493,6 @@ def preparar_clips(escenas, duraciones, carpeta):
     lista = carpeta / "clips.txt"
     lista.write_text("".join(f"file '{s.name}'\n" for s in segmentos))
     return lista
-
 
 def montar(lista, voz, carpeta, final):
     log("4. Montando el vídeo final...")
@@ -501,7 +513,6 @@ def montar(lista, voz, carpeta, final):
            "-pix_fmt", "yuv420p", "-r", FPS, "-c:a", "aac", "-b:a", "192k",
            "-t", f"{duracion(voz):.3f}", "-movflags", "+faststart", final, timeout=3600)
 
-
 def revisar(final):
     v, a = duracion(final, "v:0"), duracion(final, "a:0")
     log(f"   Vídeo {v:.1f}s | audio {a:.1f}s")
@@ -509,7 +520,6 @@ def revisar(final):
         raise RuntimeError("Calidad rechazada: corte o desfase.")
     if VERTICAL and v > 180:
         raise RuntimeError("Calidad rechazada: un Short no puede pasar de 3 minutos.")
-
 
 async def main():
     if FORMATO not in ("9:16", "16:9") or DURACION not in PERFILES:
@@ -525,7 +535,6 @@ async def main():
         montar(lista, voz, carpeta, final)
     revisar(final)
     subir_youtube(youtube, final, guion)
-
 
 if __name__ == "__main__":
     asyncio.run(main())
