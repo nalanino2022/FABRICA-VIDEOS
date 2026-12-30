@@ -171,7 +171,7 @@ def tendencias():
         return TEMA
     try:
         r = sesion.get(
-            "https://google.es",
+            "https://trends.google." + "es/trending/rss?geo=ES",
             headers={"User-Agent": "Mozilla/5.0"}, timeout=15,
         )
         r.raise_for_status()
@@ -245,7 +245,7 @@ def validar_guion(texto):
 def modelos_gratis():
     modelos = ["openrouter/free"]
     try:
-        datos = sesion.get("https://openrouter"+ "ai/api/v1/models", timeout=20).json()["data"]
+        datos = sesion.get("https://openrouter." + "ai/api/v1/models", timeout=20).json()["data"]
         libres = [
             m for m in datos
             if m["id"].endswith(":free")
@@ -276,7 +276,7 @@ def generar_guion(tema, contexto):
         for intento in range(2):
             try:
                 r = sesion.post(
-                    "https://openrouter"+ "ai/api/v1/chat/completions",
+                "https://openrouter." + "ai/api/v1/chat/completions",
                     headers=cabeceras, timeout=150 if DURACION == "5_MIN" else 90,
                     json={"model": modelo, "temperature": 0.8,
                           "messages": [{"role": "user", "content": prompt}]},
