@@ -2,11 +2,11 @@ name: Fabrica de Videos
 
 on:
   schedule:
-    # 3 Shorts diarios (01:00 a 03:00 UTC -> 09:00, 16:00 y 23:00 en España si INPUT_REVISAR=0)
+    # 3 Shorts diarios (01:00 a 03:00 UTC -> 09:00, 16:00 y 23:00 en España)
     - cron: '0 1 * * *'
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
-    # 1 Video largo de ~5 min cada 3 dias (00:00 UTC -> programado a las 18:00 en España si INPUT_REVISAR=0)
+    # 1 Video largo de ~5 min cada 3 dias (00:00 UTC -> programado a las 18:00 en España)
     - cron: '0 0 */3 * *'
   workflow_dispatch:
     inputs:
@@ -75,5 +75,5 @@ jobs:
           INPUT_DURACION: ${{ github.event.schedule == '0 0 */3 * *' && '5_MIN' || inputs.duracion || '2_MIN' }}
           INPUT_TEMA: ${{ inputs.tema || '' }}
           INPUT_HORA: ${{ github.event.schedule == '0 0 */3 * *' && '18:00' || inputs.hora || '' }}
-          INPUT_REVISAR: ${{ inputs.revisar || '1' }}
+          INPUT_REVISAR: ${{ github.event_name == 'schedule' && '0' || inputs.revisar || '1' }}
         run: python main.py
