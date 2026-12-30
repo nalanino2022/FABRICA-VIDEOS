@@ -73,7 +73,7 @@ def cliente_youtube():
     creds = Credentials(
         None,
         refresh_token=os.environ["YT_REFRESH_TOKEN"],
-        token_uri="https://googleapis.com",
+        token_uri="https://googleapis.com" + "/token",
         client_id=os.environ["YT_CLIENT_ID"],
         client_secret=os.environ["YT_CLIENT_SECRET"],
     )
@@ -163,6 +163,7 @@ def subir_youtube(youtube, archivo, guion):
                 raise
             time.sleep(2 ** fallos)
     log(f"6. Subido: https://youtu.be{respuesta['id']}")
+    return respuesta["id"]
 
 
 def tendencias():
@@ -363,7 +364,7 @@ def formatear_texto_ass(texto):
     palabras = limpio.split()
     salida = []
     for p in palabras:
-        # Destaca en blanco cifras o palabras largas clave para evitar bloques planos
+        # Destaca en blanco cifras o palabras clave largas para romper bloques planos
         if any(c.isdigit() for c in p) or (len(p) >= 7 and random.random() < 0.45):
             salida.append(f"{{\\c&H00FFFFFF&}}{p}{{\\c&H0000FFFF&}}")
         else:
@@ -452,7 +453,6 @@ def descargar_clip(consultas, destino, usados):
     return False
 
 def filtro_camara(cuadros):
-    # Alterna 4 movimientos distintos + etalonaje suave para evitar huella de plantilla
     modo = random.choice(["zoom_in", "zoom_out", "pan_der", "pan_izq"])
     if modo == "zoom_in":
         zp = f"z='1+0.08*(on/{cuadros})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2'"
@@ -513,6 +513,72 @@ def montar(lista, voz, carpeta, final):
            "-pix_fmt", "yuv420p", "-r", FPS, "-c:a", "aac", "-b:a", "192k",
            "-t", f"{duracion(voz):.3f}", "-movflags", "+faststart", final, timeout=3600)
 
+def crear_miniatura(guion, carpeta):
+    clave = os.environ["PIXABAY_API_KEY"]
+    foto = carpeta / "base_thumb.jpg"
+    miniatura = carpeta / "miniatura.jpg"
+    consultas = [guion["escenas"][0]["busqueda_ingles"], guion["escenas"][0]["busqueda_backup"], "mystery dark"]
+    descargada = False
+
+    for q in dict.fromkeys(c.strip() for c in consultas if c and c.strip()):
+        try:
+            r = sesion.get(
+                "https://pixabay.com" + "/api/",
+                timeout=15,
+                params={"key": clave, "q": q[:100], "image_type": "photo", "orientation": "horizontal", "per_page": 10},
+            )
+            r.raise_for_status()
+            hits = r.json().get("hits", [])
+            if hits:
+                url = random.choice(hits[:5]).get("largeImageURL")
+                if url:
+                    foto.write_bytes(sesion.get(url, timeout=30).content)
+                    if foto.stat().st_size > 10_000:
+                        descargada = True
+                        break
+        except (requests.RequestException, KeyError, ValueError):
+            continue
+
+    if not descargada:
+        ffmpeg("-f", "lavfi", "-i", "color=c=0x1a0b2e:s=1280x720", "-frames:v", 1, foto)
+
+    palabras = [re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ¿?¡!]", "", p) for p in guion["titulo"].upper().split()]
+    palabras = [p for p in palabras if p][:4]
+    linea1 = " ".join(palabras[:2])
+    linea2 = " ".join(palabras[2:4])
+    etiqueta = random.choice(["LO QUE OCULTAN", "NADIE LO SABE", "CASO REAL", "INCREIBLE PERO CIERTO"])
+
+    ass_thumb = carpeta / "thumb.ass"
+    ass_thumb.write_text(f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
+Style: Tag,DejaVu Sans,34,&H00FFFFFF,&H000000CC,&H000000CC,-1,3,12,0,7,70,70,95
+Style: T1,DejaVu Sans,105,&H00FFFFFF,&H00000000,&H90000000,-1,1,9,4,7,65,500,175
+Style: T2,DejaVu Sans,112,&H0000FFFF,&H00000000,&H90000000,-1,1,9,4,7,65,500,295
+
+[Events]
+Format: Layer, Start, End, Style, Text
+Dialogue: 0,0:00:00.00,0:00:05.00,Tag,  {etiqueta}  
+Dialogue: 0,0:00:00.00,0:00:05.00,T1,{linea1}
+Dialogue: 0,0:00:00.00,0:00:05.00,T2,{linea2}
+""", encoding="utf-8")
+
+    ass_ruta = str(ass_thumb).replace("\\", "/").replace(":", "\\:")
+    filtro = (
+        "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,"
+        "eq=contrast=1.18:saturation=1.28:brightness=-0.04,"
+        "drawbox=x=0:y=0:w=760:h=720:color=black@0.68:t=fill,"
+        "drawbox=x=760:y=0:w=140:h=720:color=black@0.35:t=fill,"
+        "drawbox=x=0:y=0:w=1280:h=720:color=0x00FFFF@0.85:t=10,"
+        f"subtitles='{ass_ruta}'"
+    )
+    ffmpeg("-i", foto, "-vf", filtro, "-frames:v", 1, "-q:v", 2, miniatura)
+    return miniatura
+
 def revisar(final):
     v, a = duracion(final, "v:0"), duracion(final, "a:0")
     log(f"   Vídeo {v:.1f}s | audio {a:.1f}s")
@@ -533,8 +599,15 @@ async def main():
         voz, duraciones = await narrar(guion["escenas"], carpeta)
         lista = preparar_clips(guion["escenas"], duraciones, carpeta)
         montar(lista, voz, carpeta, final)
-    revisar(final)
-    subir_youtube(youtube, final, guion)
+        revisar(final)
+        video_id = subir_youtube(youtube, final, guion)
+        if not VERTICAL:
+            log("7. Creando y subiendo portada llamativa...")
+            thumb = crear_miniatura(guion, carpeta)
+            youtube.thumbnails().set(
+                videoId=video_id,
+                media_body=MediaFileUpload(str(thumb), mimetype="image/jpeg"),
+            ).execute()
 
 if __name__ == "__main__":
     asyncio.run(main())
