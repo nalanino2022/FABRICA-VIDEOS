@@ -1,9 +1,4 @@
-"""Fábrica de vídeos: guion (OpenRouter) + voz (edge-tts) + clips (Pixabay) + YouTube.
-
-Variables de entorno: INPUT_FORMATO (9:16 | 16:9), INPUT_DURACION (2_MIN | 3_MIN | 10_MIN),
-INPUT_TEMA, INPUT_HORA (HH:MM en España), INPUT_REVISAR (1 = privado sin programar), MUSICA (ruta opcional a un mp3).
-Secretos: OPENROUTER_API_KEY, PIXABAY_API_KEY, YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN.
-"""
+"""Fábrica de vídeos: guion (OpenRouter) + voz (edge-tts) + clips (Pixabay) + YouTube."""
 import asyncio
 import json
 import os
@@ -29,20 +24,19 @@ DURACION = os.environ.get("INPUT_DURACION", "2_MIN").strip() or "2_MIN"
 TEMA = os.environ.get("INPUT_TEMA", "").strip()
 REVISAR = os.environ.get("INPUT_REVISAR", "").strip().lower() in ("1", "true", "si", "sí")
 MUSICA = os.environ.get("MUSICA", "musica.mp3")
-HORA = os.environ.get("INPUT_HORA", "").strip()  # "HH:MM" en hora de España
+HORA = os.environ.get("INPUT_HORA", "").strip()
 MADRID = ZoneInfo("Europe/Madrid")
 
 VERTICAL = FORMATO == "9:16"
 ANCHO, ALTO = (1080, 1920) if VERTICAL else (1920, 1080)
 FPS = 30
 VOZ = "es-ES-XimenaNeural"
-PAUSA = 0.12  # respiro entre escenas, en segundos
+PAUSA = 0.12
 
-# (palabras objetivo, escenas objetivo, mínimo de escenas, mínimo de palabras)
 PERFILES = {
-    "2_MIN": (150, 10, 8, 100) if VERTICAL else (220, 12, 9, 160),
+    "2_MIN": (135, 10, 8, 95) if VERTICAL else (220, 12, 9, 160),
     "3_MIN": (400, 24, 18, 300),
-    "10_MIN": (1650, 80, 55, 1200),
+    "5_MIN": (800, 42, 30, 600),
 }
 
 SIGLAS = {
@@ -81,12 +75,11 @@ def duracion(archivo, flujo=None):
         return 0.0
 
 
-# ---------------------------------------------------------------- YouTube
 def cliente_youtube():
     creds = Credentials(
         None,
         refresh_token=os.environ["YT_REFRESH_TOKEN"],
-        token_uri="https://oauth2.googleapis.com/token",
+        token_uri="https://googleapis.com" + "/token",
         client_id=os.environ["YT_CLIENT_ID"],
         client_secret=os.environ["YT_CLIENT_SECRET"],
     )
@@ -96,7 +89,6 @@ def cliente_youtube():
 def analizar_canal(youtube):
     log("0. Analizando el canal...")
     try:
-        # La lista de subidas gasta 1 unidad de cuota; search().list gasta 100.
         canal = youtube.channels().list(part="contentDetails", mine=True).execute()
         lista = canal["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
         items = youtube.playlistItems().list(
@@ -116,7 +108,7 @@ def analizar_canal(youtube):
     historial = []
     for v in videos:
         if v.get("status", {}).get("privacyStatus") != "public":
-            continue  # los programados aún no tienen datos y contarían como fracasos
+            continue
         s = v.get("statistics", {})
         fecha = datetime.fromisoformat(v["snippet"]["publishedAt"].replace("Z", "+00:00"))
         dias = max((ahora - fecha).total_seconds() / 86400, 1)
@@ -132,13 +124,12 @@ def analizar_canal(youtube):
     if len(maduros) >= 6:
         texto += "VÍDEOS QUE PEOR FUNCIONAN (evita ese enfoque):\n"
         texto += "".join(f"- {t} ({v} vistas)\n" for _, t, v, _, _ in maduros[-3:])
-    titulos = [v["snippet"]["title"] for v in videos]  # incluye los programados
+    titulos = [v["snippet"]["title"] for v in videos]
     texto += "TEMAS YA USADOS (no los repitas):\n- " + "\n- ".join(titulos) + "\n"
     return texto
 
 
 def hora_publicacion(ahora=None, hora=HORA):
-    """Próxima vez que sea esa hora en España (o el próximo hueco libre si no se indica)."""
     local = (ahora or datetime.now(timezone.utc)).astimezone(MADRID)
     candidatas = []
     for texto in ([hora] if hora else ["09:00", "16:00", "23:00"]):
@@ -180,22 +171,22 @@ def subir_youtube(youtube, archivo, guion):
             if fallos > 5:
                 raise
             time.sleep(2 ** fallos)
-    log(f"6. Subido: https://youtu.be/{respuesta['id']}")
+    log(f"6. Subido: https://youtu.be{respuesta['id']}")
 
 
-# ---------------------------------------------------------------- Guion
 def tendencias():
     if TEMA:
         return TEMA
     try:
         r = sesion.get(
-            "https://trends.google.es/trending/rss?geo=ES",
+            "https://google.es",
             headers={"User-Agent": "Mozilla/5.0"}, timeout=15,
         )
         r.raise_for_status()
         temas = [t.text for t in ET.fromstring(r.content).findall(".//item/title") if t.text][:10]
         if temas:
-            return ", ".join(random.sample(temas, min(4, len(temas))))
+            random.shuffle(temas)
+            return ", ".join(temas)
     except (requests.RequestException, ET.ParseError) as e:
         log(f"   Aviso: sin tendencias ({e})")
     return random.choice([
@@ -233,7 +224,6 @@ Devuelve SOLO JSON válido:
 
 
 def validar_guion(texto):
-    """Devuelve el guion limpio o lanza ValueError explicando qué falla."""
     texto = re.sub(r"<think>.*?</think>", "", texto or "", flags=re.DOTALL)
     ini, fin = texto.find("{"), texto.rfind("}") + 1
     if ini < 0 or fin <= ini:
@@ -262,16 +252,23 @@ def validar_guion(texto):
 
 
 def modelos_gratis():
-    """Los modelos gratuitos cambian a menudo, así que se consultan en cada ejecución."""
     modelos = ["openrouter/free"]
     try:
-        datos = sesion.get("https://openrouter.ai/api/v1/models", timeout=20).json()["data"]
+        datos = sesion.get("https://openrouter.ai", timeout=20).json()["data"]
         libres = [
             m for m in datos
-            if m["id"].endswith(":free") and m.get("context_length", 0) >= 16000
+            if m["id"].endswith(":free")
+            and m.get("context_length", 0) >= 32000
+            and not re.search(r"-(1\.7b|3b|4b)\b", m["id"].lower())
             and "text" in m.get("architecture", {}).get("output_modalities", ["text"])
         ]
-        libres.sort(key=lambda m: m.get("context_length", 0), reverse=True)
+        libres.sort(
+            key=lambda m: (
+                m.get("top_provider", {}).get("max_completion_tokens") or 0,
+                m.get("context_length", 0),
+            ),
+            reverse=True,
+        )
         modelos += [m["id"] for m in libres[:8]]
     except (requests.RequestException, KeyError, ValueError) as e:
         log(f"   Aviso: no se pudo listar modelos ({e})")
@@ -289,8 +286,8 @@ def generar_guion(tema, contexto):
         for intento in range(2):
             try:
                 r = sesion.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers=cabeceras, timeout=240 if DURACION == "10_MIN" else 90,
+                    "https://openrouter.ai",
+                    headers=cabeceras, timeout=150 if DURACION == "5_MIN" else 90,
                     json={"model": modelo, "temperature": 0.8,
                           "messages": [{"role": "user", "content": prompt}]},
                 )
@@ -313,21 +310,18 @@ def generar_guion(tema, contexto):
     raise RuntimeError("Ningún modelo gratuito devolvió un guion válido.")
 
 
-# ---------------------------------------------------------------- Voz y subtítulos
 def limpiar_para_voz(texto):
     texto = re.sub(r"\b([A-Z]{1,4})-?(\d+)\b", r"\1 \2", texto)
-    # Solo siglas conocidas: así "NUNCA" no se deletrea.
     return re.sub(r"\b[A-Z]{2,5}\b", lambda m: SIGLAS.get(m[0], m[0]), texto).strip()
 
 
 async def sintetizar(texto, destino):
-    """Graba la frase y devuelve los tiempos reales de cada palabra."""
     for intento in range(4):
         try:
             opciones = {"rate": "+4%", "pitch": "-2Hz"}
             try:
                 com = edge_tts.Communicate(texto, VOZ, boundary="WordBoundary", **opciones)
-            except TypeError:  # versiones antiguas de edge-tts
+            except TypeError:
                 com = edge_tts.Communicate(texto, VOZ, **opciones)
             marcas = []
             with open(destino, "wb") as f:
@@ -335,21 +329,19 @@ async def sintetizar(texto, destino):
                     if trozo["type"] == "audio":
                         f.write(trozo["data"])
                     elif trozo["type"] == "WordBoundary":
-                        ini = trozo["offset"] / 1e7  # unidades de 100 ns
+                        ini = trozo["offset"] / 1e7
                         marcas.append((ini, ini + trozo["duration"] / 1e7))
             if Path(destino).stat().st_size > 1000:
                 return marcas
-        except Exception as e:  # edge-tts lanza errores de varios tipos
+        except Exception as e:
             log(f"   Reintento de voz ({intento + 1}): {e}")
         await asyncio.sleep(2 ** intento)
     raise RuntimeError(f"No se pudo grabar: {texto}")
 
 
 def tiempos_palabras(palabras, marcas, dur):
-    """Asigna (inicio, fin) a cada palabra en pantalla."""
     if len(palabras) == len(marcas):
         return marcas
-    # La voz tiene otro número de palabras (cifras, siglas): reparto por longitud.
     ini = marcas[0][0] if marcas else 0.0
     fin = marcas[-1][1] if marcas else dur
     pesos = [len(p) + 1 for p in palabras]
@@ -373,7 +365,7 @@ def bloques_subtitulos(texto, marcas, dur, desplazamiento):
                         " ".join(palabras[i:j])])
         i = j
     for a, b in zip(bloques, bloques[1:]):
-        a[1] = b[0]  # sin parpadeos entre bloques
+        a[1] = b[0]
     if bloques:
         bloques[-1][1] = desplazamiento + dur
     return bloques
@@ -411,7 +403,6 @@ async def narrar(escenas, carpeta):
     for i, e in enumerate(escenas):
         mp3, wav = carpeta / f"voz_{i}.mp3", carpeta / f"voz_{i}.wav"
         marcas = await sintetizar(limpiar_para_voz(e["texto_voz"]), mp3)
-        # WAV: unir mp3 acumula silencios de relleno y desincroniza.
         ffmpeg("-i", mp3, "-af", f"apad=pad_dur={PAUSA}", "-ar", 48000, "-ac", 2, wav)
         dur = duracion(wav)
         if dur <= 0.2:
@@ -426,26 +417,22 @@ async def narrar(escenas, carpeta):
     ffmpeg("-f", "concat", "-safe", 0, "-i", lista, "-c", "copy", voz)
     escribir_ass(bloques, carpeta / "subs.ass")
     return voz, duraciones
-
-
-# ---------------------------------------------------------------- Imagen
 def descargar_clip(consultas, destino, usados):
     clave = os.environ["PIXABAY_API_KEY"]
     for q in dict.fromkeys(c.strip() for c in consultas if c and c.strip()):
         try:
-            r = sesion.get("https://pixabay.com/api/videos/", timeout=20,
-                           params={"key": clave, "q": q[:100], "per_page": 30, "safesearch": "true"})
+            r = sesion.get(
+                "https://pixabay.com",
+                timeout=20,
+                params={"key": clave, "q": q[:100], "per_page": 30, "safesearch": "true"},
+            )
             r.raise_for_status()
             hits = [h for h in r.json().get("hits", []) if h["id"] not in usados]
-            # La API de vídeo no filtra por orientación: se prioriza aquí.
             hits.sort(key=lambda h: (h["videos"]["medium"]["height"] > h["videos"]["medium"]["width"]) != VERTICAL)
             for h in random.sample(hits[:6], len(hits[:6])):
                 v = h["videos"]
-                # En vertical se recorta mucho: hace falta la versión grande.
-                opciones = [v.get("large"), v.get("medium"), v.get("small")] if VERTICAL \
-                    else [v.get("medium"), v.get("small")]
-                url = next((o["url"] for o in opciones
-                            if o and o.get("url") and o.get("size", 0) < 60_000_000), None)
+                opciones = [v.get("large"), v.get("medium"), v.get("small")] if VERTICAL else [v.get("medium"), v.get("small")]
+                url = next((o["url"] for o in opciones if o and o.get("url") and o.get("size", 0) < 60_000_000), None)
                 if not url:
                     continue
                 with sesion.get(url, stream=True, timeout=60) as d:
@@ -458,7 +445,7 @@ def descargar_clip(consultas, destino, usados):
                     log(f"      clip: '{q}'")
                     return True
         except (requests.RequestException, KeyError, ValueError) as e:
-            log(f"      Pixabay falló con '{q}': {type(e).__name__}")  # sin URL: lleva la clave
+            log(f"      Pixabay falló con '{q}': {type(e).__name__}")
     return False
 
 
@@ -467,7 +454,7 @@ def preparar_clips(escenas, duraciones, carpeta):
     for i, (e, dur) in enumerate(zip(escenas, duraciones)):
         log(f"3. Clip {i + 1}/{len(escenas)} ({dur:.2f}s)")
         t += dur
-        cuadros = round(t * FPS) - cuadros_hechos  # sin error de redondeo acumulado
+        cuadros = round(t * FPS) - cuadros_hechos
         cuadros_hechos += cuadros
         clip, seg = carpeta / f"v_{i}.mp4", carpeta / f"s_{i}.mp4"
         ok = descargar_clip(
@@ -479,7 +466,6 @@ def preparar_clips(escenas, duraciones, carpeta):
         else:
             fallos += 1
             entrada = ["-f", "lavfi", "-i", f"color=c=0x101828:s={ANCHO}x{ALTO}:r={FPS}"]
-        # Zoom lento alterno para que ningún plano se quede quieto.
         avance = f"on/{cuadros}" if i % 2 == 0 else f"(1-on/{cuadros})"
         filtro = (
             f"fps={FPS},scale={ANCHO}:{ALTO}:force_original_aspect_ratio=increase,crop={ANCHO}:{ALTO},"
