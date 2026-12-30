@@ -6,7 +6,7 @@ on:
     - cron: '0 1 * * *'
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
-    # 1 Video largo de +10 min cada 3 dias (00:00 UTC -> 18:00 en España si INPUT_REVISAR=0)
+    # 1 Video largo de ~5 min cada 3 dias (00:00 UTC -> programado a las 18:00 en España si INPUT_REVISAR=0)
     - cron: '0 0 */3 * *'
   workflow_dispatch:
     inputs:
@@ -26,9 +26,14 @@ on:
         options:
           - '2_MIN'
           - '3_MIN'
-          - '10_MIN'
+          - '5_MIN'
       tema:
         description: 'Tema personalizado (vacio = tendencias)'
+        required: false
+        default: ''
+        type: string
+      hora:
+        description: 'Hora de publicacion en España HH:MM (vacio = automatica)'
         required: false
         default: ''
         type: string
@@ -44,7 +49,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -67,7 +72,8 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           INPUT_FORMATO: ${{ github.event.schedule == '0 0 */3 * *' && '16:9' || inputs.formato || '9:16' }}
-          INPUT_DURACION: ${{ github.event.schedule == '0 0 */3 * *' && '10_MIN' || inputs.duracion || '2_MIN' }}
+          INPUT_DURACION: ${{ github.event.schedule == '0 0 */3 * *' && '5_MIN' || inputs.duracion || '2_MIN' }}
           INPUT_TEMA: ${{ inputs.tema || '' }}
+          INPUT_HORA: ${{ github.event.schedule == '0 0 */3 * *' && '18:00' || inputs.hora || '' }}
           INPUT_REVISAR: ${{ inputs.revisar || '1' }}
         run: python main.py
