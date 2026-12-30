@@ -245,7 +245,7 @@ def validar_guion(texto):
 def modelos_gratis():
     modelos = ["openrouter/free"]
     try:
-        datos = sesion.get("https://openrouter.ai", timeout=20).json()["data"]
+        datos = sesion.get("https://openrouter"+ "ai/api/v1/models", timeout=20).json()["data"]
         libres = [
             m for m in datos
             if m["id"].endswith(":free")
@@ -276,7 +276,7 @@ def generar_guion(tema, contexto):
         for intento in range(2):
             try:
                 r = sesion.post(
-                    "https://openrouter.ai",
+                    "https://openrouter"+ "ai/api/v1/chat/completions",
                     headers=cabeceras, timeout=150 if DURACION == "5_MIN" else 90,
                     json={"model": modelo, "temperature": 0.8,
                           "messages": [{"role": "user", "content": prompt}]},
