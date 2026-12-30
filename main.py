@@ -302,14 +302,16 @@ def generar_guion(tema, contexto):
 
 def limpiar_para_voz(texto):
     texto = re.sub(r"\b([A-Z]{1,4})-?(\d+)\b", r"\1 \2", texto)
-    return re.sub(r"\b[A-Z]{2,5}\b", lambda m: SIGLAS.get(m[0], m[0]), texto).strip()
+    texto = re.sub(r"\b[A-Z]{2,5}\b", lambda m: SIGLAS.get(m[0], m[0]), texto)
+    texto = texto.replace(":", ",").replace(";", ",").replace('"', "").replace("«", "").replace("»", "")
+    return re.sub(r"\s+", " ", texto).strip()
 
 async def sintetizar(texto, destino):
     vel = f"+{random.randint(2, 6)}%"
-    tono = f"{random.randint(-3, 0)}Hz"
+    tono = "-2Hz"
     for intento in range(4):
         try:
-            opciones = {"rate": vel, "pitch": tono}
+            opciones = {"rate": vel, "pitch": tono} if intento < 2 else {}
             try:
                 com = edge_tts.Communicate(texto, VOZ, boundary="WordBoundary", **opciones)
             except TypeError:
